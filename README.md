@@ -19,8 +19,8 @@ storage → Download). Box — sideload with
 incremental install reports Success without installing a ~111 MB
 APK). The APK is ~111 MB because it bundles the libmpv player, the
 in-app torrent engine and a bundled Python + yt-dlp for YouTube
-live channels. No Play Store release yet, and no APK is attached to
-GitHub Releases — builds are distributed by sideload.
+live channels. No Play Store release yet; the APK is attached to
+the GitHub Release (v1.48.0).
 
 ### Changelog
 
