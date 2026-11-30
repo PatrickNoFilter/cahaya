@@ -862,6 +862,74 @@ async function getHomeRows() {
   return rows;
 }
 
+// ---------------- filtered catalog (v1.47.0) ----------------
+// MovieBox's own filter screen runs on ONE endpoint:
+//   POST /wefeed-mobile-bff/subject-api/list
+//   {page, perPage, channelId, classify, country, year, genre, sort}
+// channelId: "1" = movie, "2" = series. country/year/genre: "" = All.
+// sort (probed live 2026-11-22): "ForYou" = Trending, "Latest" = Latest,
+// "Rating" = Top Rated. Items already carry desc/genre/rating, so no
+// detail round-trip — except series, which need the episode count from
+// /subject-api/get (the list items have resourceDetectors: null).
+async function getFilteredList(channelId, country, year, genre, sort, page, perPage) {
+  try {
+    var body = JSON.stringify({
+      page: page || 1, perPage: perPage || 20,
+      channelId: String(channelId), classify: "All",
+      country: country || "", year: year || "",
+      genre: genre || "", sort: sort || "ForYou"
+    });
+    var r = await mbRequest("POST", API_BASE + "/wefeed-mobile-bff/subject-api/list", body);
+    var data = r.data && r.data.data;
+    var items = (data && data.items) || [];
+    var out = [];
+    items.forEach(function (s) {
+      if (!s.title) return;
+      var y = 0;
+      if (s.releaseDate) y = parseInt(String(s.releaseDate).substring(0, 4), 10) || 0;
+      var rating = "";
+      if (s.imdbRatingValue !== undefined && s.imdbRatingValue !== null && s.imdbRatingValue !== "") rating = String(s.imdbRatingValue);
+      out.push({
+        title: s.title, year: y,
+        poster: s.cover && s.cover.url ? s.cover.url : "",
+        subjectId: String(s.subjectId || ""),
+        type: s.subjectType === 1 ? "movie" : "series",
+        desc: s.description || "", genre: s.genre || "", rating: rating,
+        episodes: 0
+      });
+    });
+    // v1.47.0: series need an episode count or Details has no
+    // episodes to play (its Play button reads videos[0]). Fetch it
+    // per series item, in parallel, like getHomeRows does.
+    var seriesIds = [];
+    out.forEach(function (it) {
+      if (it.type === "series" && it.subjectId) seriesIds.push(it.subjectId);
+    });
+    if (seriesIds.length) {
+      var byId = {};
+      await Promise.all(seriesIds.map(async function (sid) {
+        try {
+          var dr = await mbRequest("GET", API_BASE + "/wefeed-mobile-bff/subject-api/get?subjectId=" + sid, null);
+          var d = dr.data && dr.data.data;
+          if (!d) return;
+          var eps = 0;
+          if (d.resourceDetectors && d.resourceDetectors[0] && d.resourceDetectors[0].totalEpisode) {
+            eps = parseInt(d.resourceDetectors[0].totalEpisode, 10) || 0;
+          }
+          byId[sid] = eps;
+        } catch (e) { /* leave episodes 0 */ }
+      }));
+      out.forEach(function (it) {
+        if (byId[it.subjectId]) it.episodes = byId[it.subjectId];
+      });
+    }
+    return out;
+  } catch (e) {
+    console.log("[MovieBox] filtered list error: " + (e && e.message ? e.message : e));
+    return [];
+  }
+}
+
 // ---------------- entry point ----------------
 async function getStreams(tmdbId, mediaType, seasonNum, episodeNum, title, year) {
   try {
@@ -884,4 +952,4 @@ async function getStreams(tmdbId, mediaType, seasonNum, episodeNum, title, year)
   }
 }
 
-module.exports = { getStreams, getHomeRows };
+module.exports = { getStreams, getHomeRows, getFilteredList };

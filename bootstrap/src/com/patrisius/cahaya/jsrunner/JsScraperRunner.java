@@ -147,6 +147,17 @@ public class JsScraperRunner {
     private Callback pending;
     private HomeRowsCallback homePending;
     private boolean homeRowsMode;
+    // v1.47.0: filtered-catalog mode — runs the provider's
+    // getFilteredList() (MovieBox /subject-api/list) and returns the
+    // items JSON via HomeRowsCallback, like home-rows mode.
+    private boolean filterMode;
+    private String filterChannelId;
+    private String filterCountry;
+    private String filterYear;
+    private String filterGenre;
+    private String filterSort;
+    private int filterPage;
+    private int filterPerPage;
     private int tmdbId;
     private String jsType;
     private int season;
@@ -212,6 +223,26 @@ public class JsScraperRunner {
     public void runHomeRows(HomeRowsCallback cb) {
         fileLog("RUN HOME " + providerId);
         this.homeRowsMode = true;
+        this.homePending = cb;
+        startWebView();
+    }
+
+    /** v1.47.0: run the provider's getFilteredList(channelId, country,
+     *  year, genre, sort, page, perPage) — the MovieBox filter catalog.
+     *  Same headless WebView as runHomeRows(); the result arrives as
+     *  raw JSON (a flat array of items) via HomeRowsCallback. */
+    public void runFilteredList(String channelId, String country, String year,
+            String genre, String sort, int page, int perPage, HomeRowsCallback cb) {
+        fileLog("RUN FILTER " + providerId + " ch=" + channelId + " country=" + country
+                + " year=" + year + " genre=" + genre + " sort=" + sort + " page=" + page);
+        this.filterMode = true;
+        this.filterChannelId = channelId;
+        this.filterCountry = country;
+        this.filterYear = year;
+        this.filterGenre = genre;
+        this.filterSort = sort;
+        this.filterPage = page;
+        this.filterPerPage = perPage;
         this.homePending = cb;
         startWebView();
     }
@@ -283,8 +314,23 @@ public class JsScraperRunner {
                         webView.evaluateJavascript(load, null);
                         // v1.26.0: home-rows mode calls getHomeRows()
                         // and returns the raw rows JSON instead of streams.
+                        // v1.47.0: filtered-list mode calls
+                        // getFilteredList() the same way.
                         String call;
-                        if (homeRowsMode) {
+                        if (filterMode) {
+                            call = "(function(){ try { var p = window.__providerExports.getFilteredList("
+                                    + JSONObject.quote(filterChannelId != null ? filterChannelId : "2") + ", "
+                                    + JSONObject.quote(filterCountry != null ? filterCountry : "") + ", "
+                                    + JSONObject.quote(filterYear != null ? filterYear : "") + ", "
+                                    + JSONObject.quote(filterGenre != null ? filterGenre : "") + ", "
+                                    + JSONObject.quote(filterSort != null ? filterSort : "ForYou") + ", "
+                                    + filterPage + ", " + filterPerPage + ");"
+                                    + " Promise.resolve(p).then(function(items){"
+                                    + "   try { CahayaBridge.onHomeRows(JSON.stringify(items || [])); }"
+                                    + "   catch (e) { CahayaBridge.onError('stringify: ' + e.message); } })"
+                                    + " .catch(function(e){ CahayaBridge.onError(e && e.message ? e.message : String(e)); });"
+                                    + " } catch (e) { CahayaBridge.onError(e.message); } })();";
+                        } else if (homeRowsMode) {
                             call = "(function(){ try { var p = window.__providerExports.getHomeRows();"
                                     + " Promise.resolve(p).then(function(rows){"
                                     + "   try { CahayaBridge.onHomeRows(JSON.stringify(rows || [])); }"

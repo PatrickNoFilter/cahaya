@@ -176,6 +176,8 @@ public class PlayerActivity extends Activity implements MPVLib.EventObserver {
     // ---- intent
     private String streamUrl, title, type, videoId;
     private String streamHeaders; // "Key: Value" lines, or null
+    private String currentSource; // v1.47.5: StreamItem.source of the
+    // playing stream — Next/Prev auto-uses it for the next episode.
     private double startPos;
 
     // ---- state
@@ -308,6 +310,9 @@ public class PlayerActivity extends Activity implements MPVLib.EventObserver {
 
         streamUrl = getIntent().getStringExtra("url");
         streamHeaders = getIntent().getStringExtra("headers");
+        // v1.47.5: source of the playing stream (set by Details /
+        // History when they launch the player) — Next/Prev uses it.
+        currentSource = getIntent().getStringExtra("source");
         // mpv log file for diagnosis (pullable via root adb, unlike logcat)
         try {
             java.io.File dir = getExternalFilesDir(null);
@@ -1269,23 +1274,34 @@ public class PlayerActivity extends Activity implements MPVLib.EventObserver {
     /** Next button: find the episode after this one in Cinemeta's
      *  video list, gather its streams from every source (same set as
      *  Details), and let the user pick one — nothing auto-plays. */
-    private void openNextEpisodePicker() { openAdjacentEpisodePicker(1); }
+    private void openNextEpisodePicker() { openAdjacentEpisodePicker(1, false); }
 
     /** v1.45.0: Previous episode — same flow as Next, one step back. */
-    private void openPrevEpisodePicker() { openAdjacentEpisodePicker(-1); }
+    private void openPrevEpisodePicker() { openAdjacentEpisodePicker(-1, false); }
+
+    /** v1.48.0: episode finished playing — auto-advance to the next
+     *  one without asking. In auto mode a dead end (last episode,
+     *  or series info that won't load) shows its message and then
+     *  exits the player, instead of leaving it on a black screen. */
+    private void autoAdvanceToNextEpisode() { openAdjacentEpisodePicker(1, true); }
 
     /** v1.45.0: the Next/Previous picker shared — delta +1 steps to
      *  the next episode, -1 to the previous one. */
-    private void openAdjacentEpisodePicker(final int delta) {
+    private void openAdjacentEpisodePicker(final int delta, final boolean auto) {
         if (!"series".equals(type) || videoId == null) {
             hint(delta > 0 ? "No next episode" : "No previous episode");
+            if (auto) main.postDelayed(this::finish, 2000);
             return;
         }
         // v1.5.0: parse from the right — a tmdb: id ("tmdb:293607:1:2")
         // has one more segment than a tt id ("tt123:1:2"), so the old
         // parts[0]/[1]/[2] split read the wrong season and series.
         String[] parts = videoId.split(":");
-        if (parts.length < 3) { hint("No next episode for this title"); return; }
+        if (parts.length < 3) {
+            hint("No next episode for this title");
+            if (auto) main.postDelayed(this::finish, 2000);
+            return;
+        }
         final String seriesId;
         final int curSeason, curEpisode;
         try {
@@ -1297,7 +1313,11 @@ public class PlayerActivity extends Activity implements MPVLib.EventObserver {
                 sb.append(parts[i]);
             }
             seriesId = sb.toString();
-        } catch (Exception e) { hint("No next episode for this title"); return; }
+        } catch (Exception e) {
+            hint("No next episode for this title");
+            if (auto) main.postDelayed(this::finish, 2000);
+            return;
+        }
 
         // v1.42.0: animated loading dialog (spinner + message) —
         // the old bare text looked frozen while 65 providers ran.
@@ -1328,10 +1348,14 @@ public class PlayerActivity extends Activity implements MPVLib.EventObserver {
                                 progress.dismiss();
                                 hint(delta > 0 ? "This is the last episode"
                                         : "This is the first episode");
+                                if (auto) main.postDelayed(
+                                        PlayerActivity.this::finish, 2000);
                             });
                             return;
                         }
-                        collectNextStreams(meta, meta.videos.get(idx + delta), progress);
+                        // v1.47.5: auto-use the same source first; the
+                        // full picker is the fallback inside it.
+                        playNextEpisodeAuto(meta, meta.videos.get(idx + delta), progress);
                     }
 
                     @Override public void onError(Exception e) {
@@ -1339,6 +1363,8 @@ public class PlayerActivity extends Activity implements MPVLib.EventObserver {
                             progress.dismiss();
                             Toast.makeText(PlayerActivity.this,
                                     "Couldn't load series info", Toast.LENGTH_SHORT).show();
+                            if (auto) main.postDelayed(
+                                    PlayerActivity.this::finish, 2000);
                         });
                     }
                 });
@@ -1405,7 +1431,10 @@ public class PlayerActivity extends Activity implements MPVLib.EventObserver {
                                         MetaDetails.VideoInfo chosen = meta.videos.get(which);
                                         AlertDialog p2 = LoadingDialog.show(
                                                 PlayerActivity.this, "Finding streams…");
-                                        collectNextStreams(meta, chosen, p2);
+                                        // v1.47.5: auto-use the same source
+                                        // first; the full picker is the
+                                        // fallback inside it.
+                                        playNextEpisodeAuto(meta, chosen, p2);
                                     })
                                     .setNegativeButton("Close", null)
                                     .show();
@@ -1419,6 +1448,116 @@ public class PlayerActivity extends Activity implements MPVLib.EventObserver {
                                     "Couldn't load series info", Toast.LENGTH_SHORT).show();
                         });
                     }
+                });
+    }
+
+    /** v1.47.5: Next/Previous (and episode-list picks) auto-use the
+     *  same source as the episode now playing, instead of showing
+     *  the picker again. Only that one source is queried; if it
+     *  has the episode, it plays straight away. If it has nothing
+     *  (or the source is unknown), fall back to the full
+     *  collectNextStreams picker. */
+    private void playNextEpisodeAuto(final MetaDetails meta,
+                                     final MetaDetails.VideoInfo nv,
+                                     final AlertDialog progress) {
+        final String nextTitle = (nv.season > 0 && nv.episode > 0
+                ? "S" + nv.season + "E" + nv.episode + " - " : "")
+                + meta.name
+                + (nv.title != null && !nv.title.isEmpty() ? " - " + nv.title : "");
+        final String nextVideoId = nv.id;
+        final String nextPoster = nv.thumbnail != null && !nv.thumbnail.isEmpty()
+                ? nv.thumbnail : poster;
+        final String nextEpTitle = nv.title;
+        final Runnable fallback = () -> collectNextStreams(meta, nv, progress);
+        if (currentSource == null || currentSource.isEmpty()) {
+            fallback.run();
+            return;
+        }
+        final AddonManager mgr = ((CahayaApp) getApplication()).addons();
+        // v1.47.5: play the first stream the same source returns.
+        final java.util.function.Consumer<List<StreamItem>> playFirst = items -> {
+            if (destroyed) return;
+            if (items == null || items.isEmpty()) {
+                main.post(fallback);
+                return;
+            }
+            main.post(() -> {
+                if (destroyed) return;
+                progress.dismiss();
+                StreamItem s = items.get(0);
+                currentSource = s.source;
+                if (s.isTorrent()) {
+                    playNextTorrent(nextTitle, nextVideoId, nextPoster, s, nextEpTitle);
+                    return;
+                }
+                switchToStream(s.url, s.headers, nextTitle, nextVideoId,
+                        nextPoster, s.subtitles, nextEpTitle);
+            });
+        };
+        final Runnable onEmpty = () -> main.post(fallback);
+        final int year;
+        {
+            int y = 0;
+            if (meta.releaseInfo != null) {
+                java.util.regex.Matcher ym = java.util.regex.Pattern
+                        .compile("\\b(19|20)\\d{2}\\b").matcher(meta.releaseInfo);
+                if (ym.find()) {
+                    try { y = Integer.parseInt(ym.group()); } catch (Exception ignored) {}
+                }
+            }
+            year = y;
+        }
+        if (java.util.Arrays.asList(JsScraperRunner.ALL_NUVIO_PROVIDERS)
+                .contains(currentSource)) {
+            int jsMovieDbId = meta.moviedbId;
+            if (jsMovieDbId == 0 && meta.id != null && meta.id.startsWith("tmdb:")) {
+                try { jsMovieDbId = Integer.parseInt(meta.id.substring(5)); }
+                catch (Exception ignored) {}
+            }
+            new JsScraperRunner(this, currentSource).run(jsMovieDbId, "series",
+                    nv.season, nv.episode, meta.name, year,
+                    new JsScraperRunner.Callback() {
+                        @Override public void onResult(List<StreamItem> items) {
+                            playFirst.accept(items);
+                        }
+                        @Override public void onError(String message) { onEmpty.run(); }
+                    });
+            return;
+        }
+        if (mgr.addonUrls().contains(currentSource)) {
+            mgr.streams(currentSource, "series", nextVideoId,
+                    new AddonManager.Callback<List<StreamItem>>() {
+                        @Override public void onResult(List<StreamItem> items) {
+                            playFirst.accept(items);
+                        }
+                        @Override public void onError(Exception e) { onEmpty.run(); }
+                    });
+            return;
+        }
+        final PluginManager plugins = new PluginManager(this, mgr);
+        boolean isPlugin = false;
+        for (Plugin p : plugins.plugins()) {
+            if (p.enabled && currentSource.equals(p.baseUrl)) { isPlugin = true; break; }
+        }
+        if (isPlugin) {
+            plugins.pluginStreams(currentSource, "series", nextVideoId,
+                    new PluginManager.Callback<List<StreamItem>>() {
+                        @Override public void onResult(List<StreamItem> items) {
+                            playFirst.accept(items);
+                        }
+                        @Override public void onError(Exception e) { onEmpty.run(); }
+                    });
+            return;
+        }
+        // v1.47.5: anything else is a site URL — FibWatch is the only
+        // site-URL source, so query it (it picks its own base).
+        new FibWatchScraper().getStreams(meta.name, year, "series",
+                nv.season, nv.episode,
+                new Scraper.Callback() {
+                    @Override public void onResult(List<StreamItem> items) {
+                        playFirst.accept(items);
+                    }
+                    @Override public void onError(Exception e) { onEmpty.run(); }
                 });
     }
 
@@ -1575,6 +1714,9 @@ public class PlayerActivity extends Activity implements MPVLib.EventObserver {
                                 final String nextEpTitle) {
         // v1.5.1: same grouped column picker as Details Play.
         StreamPicker.show(this, nextTitle, streams, s -> {
+            // v1.47.5: remember the picked source — Next/Prev
+            // auto-uses it for the following episode.
+            currentSource = s.source;
             if (s.isTorrent()) {
                 playNextTorrent(nextTitle, nextVideoId, nextPoster, s, nextEpTitle);
                 return;
@@ -3339,6 +3481,16 @@ public class PlayerActivity extends Activity implements MPVLib.EventObserver {
                 }
                 Toast.makeText(this, "Stream ended: " + title,
                         Toast.LENGTH_LONG).show();
+                return;
+            }
+            // v1.48.0: a series episode that played to the end
+            // auto-advances to the next episode (same source first,
+            // picker fallback). Only a real end counts: mpv also
+            // fires END_FILE on errors, so require time-pos within
+            // 10 s of duration, else just finish as before.
+            if ("series".equals(type) && videoId != null
+                    && mpvDuration > 0 && mpvTimePos >= mpvDuration - 10) {
+                autoAdvanceToNextEpisode();
                 return;
             }
             finish();

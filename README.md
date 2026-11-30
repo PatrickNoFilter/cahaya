@@ -10,8 +10,8 @@ Nuvio and CloudStream — with support for community addons and plugins.
 ## Releases
 
 One codebase, one universal APK per build (arm64-v8a + armeabi-v7a,
-TV + phone UI auto-detected). Current release: **1.45.2** (build
-161) — the same build runs on the phone and on the TV box.
+TV + phone UI auto-detected). Current release: **1.48.0** (build
+169) — the same build runs on the phone and on the TV box.
 
 Install: phone — download the APK and tap it (My Files → Internal
 storage → Download). Box — sideload with
@@ -24,6 +24,41 @@ GitHub Releases — builds are distributed by sideload.
 
 ### Changelog
 
+- **1.48.0** — A series episode that plays to the end now
+  auto-advances to the next episode (same source first, picker
+  fallback); only a real end counts (time-pos within 10 s of
+  duration), so a mid-episode stream error still just exits. Last
+  episode shows "This is the last episode" and the player closes
+  after 2 s. Movies and TV mode unchanged.
+- **1.47.5** — Next/Previous and the episode list now auto-use the
+  same source as the episode now playing, instead of showing the
+  stream picker again; the full picker is the fallback when that
+  source has nothing for the next episode.
+- **1.47.4** — Browse grid DPAD_LEFT fix: the sidebar no longer
+  steals focus when stepping left inside the grid; the grid only
+  escapes to the sidebar at the leftmost poster.
+- **1.47.3** — Search screen: the big "Search" header is gone,
+  content moved up, filter chips and posters smaller (grid 6
+  columns on the box, true 2:3 poster height from the grid's
+  measured width).
+- **1.47.2** — Browse filter chips scaled down (smaller
+  text/padding/gap) after rows were cut off at the right edge.
+- **1.47.1** — Browse moved from its own sidebar item into a
+  Search sub-tab (the 7th sidebar item fell off the bottom and
+  was unreachable).
+- **1.47.0** — MovieBox filter/browse: Type/Genre/Country/Year/
+  Sort chips + poster grid, via the MovieBox list API; tap a
+  poster for Details. Works only on the home network.
+- **1.46.0** — Built-in music: Cahaya now has its own music
+  player, no Irama needed. The Music tile opens a search screen
+  (YouTube via the bundled yt-dlp); tapping a song plays it
+  through a foreground `MusicService` in its own process, so it
+  owns a private mpv instance and keeps playing when the display
+  sleeps or the main app is killed — wake lock + WiFi lock while
+  playing, no auto-pause on audio-becoming-noisy, persistent
+  notification with Prev/Play/Next/Stop, next-track prefetch, and
+  a one-time battery-optimisation prompt. Back leaves the screen
+  but the music keeps playing.
 - **1.45.2** — The TMDB episode-title fallback now lives in
   `AddonManager.metaWithEpisodeTitles` and covers every place an
   episode title is shown: Details episode list + play picker,

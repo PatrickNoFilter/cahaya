@@ -64,6 +64,19 @@ public class MainActivity extends Activity {
     private static final String[] MENU = {"Home", "Search", "Music", "TV", "Refresh", "Settings"};
     private static final String[] ICONS = {"🏠", "🔍", "🎵", "📺", "↻", "⚙️"};
 
+    // v1.47.1: the Browse filter panel, embedded as a sub-tab of
+    // Search. Created lazily on first Browse selection so opening
+    // Search does not fire a filter load.
+    private BrowsePanel browsePanel;
+
+    private void paintSubTab(TextView tab, boolean selected, boolean focused) {
+        int bg;
+        if (selected) bg = focused ? 0xFF35617A : 0xFF2A4A5A;
+        else bg = focused ? 0xFF2A2D34 : 0x00000000;
+        tab.setBackgroundColor(bg);
+        tab.setTextColor(selected ? Color.WHITE : Color.parseColor("#9AA0A6"));
+    }
+
     private final ExecutorService imgIo = Executors.newFixedThreadPool(4);
     private final Handler main = new Handler(Looper.getMainLooper());
     private LruCache<String, Bitmap> memCache;
@@ -276,13 +289,14 @@ public class MainActivity extends Activity {
                     ViewGroup.LayoutParams.WRAP_CONTENT));
 
             row.setOnClickListener(v -> {
-                // v1.30.0: Music is an action, not a screen — it opens
-                // Irama and leaves Cahaya exactly where it was (no
-                // selectMenu, so no content rebuild and no stale
-                // highlight on return).
+                // v1.46.0: Music opens Cahaya's own music screen
+                // (built-in player) and leaves Cahaya exactly where
+                // it was (no selectMenu, so no content rebuild and
+                // no stale highlight on return).
                 if (idx == 2) {
                     if (phoneMode) hidePhoneDrawer();
-                    IramaNowPlaying.openIrama(MainActivity.this);
+                    startActivity(new android.content.Intent(
+                            MainActivity.this, MusicActivity.class));
                     return;
                 }
                 // v1.32.0: TV is an action, not a screen — it opens
@@ -551,7 +565,16 @@ public class MainActivity extends Activity {
         if (event.getAction() == android.view.KeyEvent.ACTION_DOWN
                 && event.getKeyCode() == android.view.KeyEvent.KEYCODE_DPAD_LEFT) {
             View focus = getCurrentFocus();
+            // v1.47.4: a GridView (the Browse poster grid) manages its
+            // own Left/Right — the focused view is the whole list, so
+            // findNextFocus below would look left of the entire grid,
+            // find the sidebar, and yank focus out of the grid on
+            // every Left press even mid-row. Skip the override here:
+            // the grid steps left itself, and at the leftmost poster
+            // it does not consume the key, so the default focus
+            // search moves to the sidebar from there.
             if (focus != null && !(focus instanceof android.widget.EditText)
+                    && !(focus instanceof android.widget.GridView)
                     && !isUnder(focus, sidebar)
                     && selected >= 0 && selected < menuRows.size()) {
                 View next = android.view.FocusFinder.getInstance()
@@ -595,11 +618,12 @@ public class MainActivity extends Activity {
         View screen;
         switch (idx) {
             case 1: screen = makeSearchScreen(); break;
-            case 2: // v1.30.0: Music — normally intercepted by the row
+            case 2: // v1.46.0: Music — normally intercepted by the row
                     // click listener; if anything ever calls
-                    // selectMenu(2), open Irama and restore the
-                    // previous tab.
-                IramaNowPlaying.openIrama(this);
+                    // selectMenu(2), open Cahaya's music screen and
+                    // restore the previous tab.
+                startActivity(new android.content.Intent(
+                        this, MusicActivity.class));
                 selectMenu(prev == 2 ? 0 : prev, false);
                 return;
             case 3: // v1.32.0: TV — normally intercepted by the row
@@ -1284,6 +1308,9 @@ public class MainActivity extends Activity {
             Intent i = new Intent(MainActivity.this,
                     PlayerActivity.class);
             i.putExtra("url", s.url);
+            // v1.47.5: source of the picked stream — Next/Prev
+            // auto-uses it for the next episode.
+            i.putExtra("source", s.source);
             i.putExtra("title", it.title);
             i.putExtra("type", it.type);
             i.putExtra("video_id", it.videoId);
@@ -1358,6 +1385,9 @@ public class MainActivity extends Activity {
                             Intent i = new Intent(MainActivity.this,
                                     PlayerActivity.class);
                             i.putExtra("url", httpUrl);
+                            // v1.47.5: source of the torrent — Next/Prev
+                            // auto-uses it for the next episode.
+                            i.putExtra("source", s.source);
                             i.putExtra("title", it.title);
                             i.putExtra("type", it.type);
                             i.putExtra("video_id", it.videoId);
@@ -2763,12 +2793,65 @@ public class MainActivity extends Activity {
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
 
-        TextView h = new TextView(this);
-        h.setText("Search");
-        h.setTextSize(28);
-        h.setTextColor(Color.WHITE);
-        h.setPadding(0, 0, 0, dp(12));
-        col.addView(h);
+        // v1.47.3: the big "Search" header is gone — it pushed the
+        // whole screen down for no reason (the tab bar below already
+        // says where you are).
+
+        // v1.47.1: Search/Browse sub-tabs — the Browse filter lives
+        // here now (the sidebar tab did not fit; the 7th item fell
+        // off the sidebar). The search UI below is built into
+        // searchView so the tab bar can swap it for the browse panel.
+        final LinearLayout searchView = new LinearLayout(this);
+        searchView.setOrientation(LinearLayout.VERTICAL);
+        final android.widget.FrameLayout subContent = new android.widget.FrameLayout(this);
+        final TextView tabSearch = new TextView(this);
+        tabSearch.setText("Search");
+        final TextView tabBrowse = new TextView(this);
+        tabBrowse.setText("Browse");
+        LinearLayout tabBar = new LinearLayout(this);
+        tabBar.setOrientation(LinearLayout.HORIZONTAL);
+        for (TextView tab : new TextView[]{tabSearch, tabBrowse}) {
+            tab.setTextSize(16);
+            tab.setPadding(dp(18), dp(10), dp(18), dp(10));
+            tab.setFocusable(true);
+            tab.setClickable(true);
+            tab.setSingleLine(true);
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            tlp.setMargins(0, 0, dp(8), 0);
+            tab.setLayoutParams(tlp);
+        }
+        tabSearch.setOnFocusChangeListener((v, hasFocus) ->
+                paintSubTab(tabSearch, tabSearch.getTag() == Boolean.TRUE, hasFocus));
+        tabBrowse.setOnFocusChangeListener((v, hasFocus) ->
+                paintSubTab(tabBrowse, tabBrowse.getTag() == Boolean.TRUE, hasFocus));
+        tabSearch.setOnClickListener(v -> {
+            tabSearch.setTag(Boolean.TRUE);
+            tabBrowse.setTag(Boolean.FALSE);
+            paintSubTab(tabSearch, true, tabSearch.isFocused());
+            paintSubTab(tabBrowse, false, tabBrowse.isFocused());
+            subContent.removeAllViews();
+            subContent.addView(searchView);
+        });
+        tabBrowse.setOnClickListener(v -> {
+            tabSearch.setTag(Boolean.FALSE);
+            tabBrowse.setTag(Boolean.TRUE);
+            paintSubTab(tabSearch, false, tabSearch.isFocused());
+            paintSubTab(tabBrowse, true, tabBrowse.isFocused());
+            if (browsePanel == null) browsePanel = new BrowsePanel(MainActivity.this);
+            subContent.removeAllViews();
+            subContent.addView(browsePanel.getView());
+        });
+        tabSearch.setTag(Boolean.TRUE);
+        tabBrowse.setTag(Boolean.FALSE);
+        paintSubTab(tabSearch, true, false);
+        paintSubTab(tabBrowse, false, false);
+        tabBar.addView(tabSearch);
+        tabBar.addView(tabBrowse);
+        col.addView(tabBar);
+        col.addView(subContent, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        subContent.addView(searchView);
 
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
@@ -2791,13 +2874,13 @@ public class MainActivity extends Activity {
         go.setText("Search");
         go.setFocusable(true);
         bar.addView(go);
-        col.addView(bar);
+        searchView.addView(bar);
 
         TextView note = new TextView(this);
         note.setText("Type to search Cinemeta movies + series live. Loaded Home titles are included too.");
         note.setTextColor(Color.GRAY);
         note.setPadding(0, dp(8), 0, dp(8));
-        col.addView(note);
+        searchView.addView(note);
 
         // v1.1.1: recent-searches row (label + horizontal chip row).
         // Populated by rebuildHistory below, once doSearch exists.
@@ -2818,13 +2901,13 @@ public class MainActivity extends Activity {
         histScroll.addView(historyRow);
         historyBox.addView(histScroll);
         historyBox.setVisibility(View.GONE);
-        col.addView(historyBox);
+        searchView.addView(historyBox);
 
         final LinearLayout results = new LinearLayout(this);
         results.setOrientation(LinearLayout.VERTICAL);
         ScrollView scroll = new ScrollView(this);
         scroll.addView(results);
-        col.addView(scroll, new LinearLayout.LayoutParams(
+        searchView.addView(scroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         // v1.1.1: live search + history. doSearch(true) = explicit

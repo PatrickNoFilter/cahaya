@@ -464,6 +464,9 @@ public class DetailsActivity extends Activity {
             }
             Intent i = new Intent(DetailsActivity.this, PlayerActivity.class);
             i.putExtra("url", s.url);
+            // v1.47.5: source of the picked stream — Next/Prev
+            // auto-uses it for the next episode.
+            i.putExtra("source", s.source);
             i.putExtra("title", title);
             i.putExtra("type", itemType);
             i.putExtra("video_id", videoId);
@@ -530,7 +533,7 @@ public class DetailsActivity extends Activity {
                     public void onReady(String httpUrl, String fileName) {
                         main.post(() -> {
                             if (dlg.isShowing()) dlg.dismiss();
-                            launchTorrentPlayer(httpUrl, title, videoId);
+                            launchTorrentPlayer(httpUrl, title, videoId, s.source);
                         });
                     }
 
@@ -550,9 +553,12 @@ public class DetailsActivity extends Activity {
      * looked up here: PlayerActivity searches every addon/plugin itself using type + video_id,
      * so playback starts immediately and the subtitle list fills in while the user watches.
      */
-    private void launchTorrentPlayer(String httpUrl, String title, String videoId) {
+    private void launchTorrentPlayer(String httpUrl, String title, String videoId,
+                                     String source) {
         Intent i = new Intent(DetailsActivity.this, PlayerActivity.class);
         i.putExtra("url", httpUrl);
+        // v1.47.5: source of the torrent — Next/Prev auto-uses it.
+        i.putExtra("source", source);
         i.putExtra("title", title);
         i.putExtra("type", itemType);
         i.putExtra("video_id", videoId);

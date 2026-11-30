@@ -2,7 +2,7 @@
 
 Zero-dependency Android build of Cahaya, produced with the manual
 aapt2 → javac → d8 → zipalign → apksigner pipeline. This is the
-build that ships as the release APKs (current: 1.45.2, build 161) —
+build that ships as the release APKs (current: 1.48.0, build 169) —
 not a prototype: the Gradle/Kotlin project in `../app/` is
 a stub that cannot build in this sandbox (Gradle daemon IPC is
 broken there), so this bootstrap is the canonical build.

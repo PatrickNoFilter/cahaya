@@ -5,6 +5,11 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- v1.46.0: built-in music — foreground playback service. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <uses-feature
         android:name="android.software.leanback"
@@ -49,5 +54,18 @@
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density|colorMode"
             android:launchMode="singleTop"
             android:screenOrientation="sensorLandscape" />
+        <!-- v1.46.0: built-in music screen. -->
+        <activity
+            android:name=".ui.MusicActivity"
+            android:exported="false" />
+        <!-- v1.46.0: built-in music player — its own process so it
+             owns a private mpv instance (MPVLib is a process-wide
+             singleton) and keeps playing when the main app is
+             killed or the display sleeps. -->
+        <service
+            android:name=".ui.MusicService"
+            android:process=":music"
+            android:foregroundServiceType="mediaPlayback"
+            android:exported="false" />
     </application>
 </manifest>
