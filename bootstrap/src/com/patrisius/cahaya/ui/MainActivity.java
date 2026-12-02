@@ -2353,26 +2353,32 @@ public class MainActivity extends Activity {
     private void scrollRowHeaderIntoView(View card) {
         if (homeRows == null || card == null) return;
         // Walk up: card -> strip -> hsv -> row (direct child of homeRows).
+        // Parents are ViewParent: the chain tops out at ViewRootImpl
+        // (not a View) above the DecorView, so every walk stops at a
+        // non-View parent. A Search card's chain never passes
+        // homeRows — it must return quietly, not crash on a cast
+        // (v1.48.2 crash, 2026-12-02).
         View row = card;
-        View p = (View) card.getParent();
-        while (p != null && p != homeRows) {
-            row = p;
-            p = (View) p.getParent();
+        android.view.ViewParent pp = card.getParent();
+        while (pp instanceof View && pp != homeRows) {
+            row = (View) pp;
+            pp = pp.getParent();
         }
-        if (p == null) return; // not a Home row card (e.g. Search results)
+        if (pp != homeRows) return; // not a Home row card (e.g. Search results)
         // Find the ScrollView above homeRows.
-        View sv = (View) homeRows.getParent();
-        while (sv != null && !(sv instanceof ScrollView)) {
-            sv = (View) sv.getParent();
+        android.view.ViewParent sp = homeRows.getParent();
+        while (sp instanceof View && !(sp instanceof ScrollView)) {
+            sp = sp.getParent();
         }
-        if (!(sv instanceof ScrollView)) return;
-        final ScrollView scroll = (ScrollView) sv;
+        if (!(sp instanceof ScrollView)) return;
+        final ScrollView scroll = (ScrollView) sp;
         // Row top relative to the ScrollView's content.
         int rowTop = 0;
         View v = row;
         while (v != null && v != scroll) {
             rowTop += v.getTop();
-            v = (View) v.getParent();
+            android.view.ViewParent vp = v.getParent();
+            v = vp instanceof View ? (View) vp : null;
         }
         if (v == null) return;
         final int target = rowTop;

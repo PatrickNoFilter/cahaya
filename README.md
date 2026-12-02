@@ -10,8 +10,8 @@ Nuvio and CloudStream — with support for community addons and plugins.
 ## Releases
 
 One codebase, one universal APK per build (arm64-v8a + armeabi-v7a,
-TV + phone UI auto-detected). Current release: **1.48.2** (build
-171) — the same build runs on the phone and on the TV box.
+TV + phone UI auto-detected). Current release: **1.48.3** (build
+172) — the same build runs on the phone and on the TV box.
 
 Install: phone — download the APK and tap it (My Files → Internal
 storage → Download). Box — sideload with
@@ -20,10 +20,17 @@ incremental install reports Success without installing a ~111 MB
 APK). The APK is ~111 MB because it bundles the libmpv player, the
 in-app torrent engine and a bundled Python + yt-dlp for YouTube
 live channels. No Play Store release yet; the APK is attached to
-the GitHub Release (v1.48.2).
+the GitHub Release (v1.48.3).
 
 ### Changelog
 
+- **1.48.3** — Fixes a crash when navigating onto a Search
+  result: the row-header scroll helper cast each view parent to
+  `View` while walking up the hierarchy, and for Search cards
+  the walk tops out at `ViewRootImpl` (not a `View`) →
+  `ClassCastException` on DPAD focus. The walks now stop safely
+  at any non-`View` parent; Home rows keep their
+  scroll-into-view behavior.
 - **1.48.2** — Fixes an app freeze (ANR) when fetching MovieBox
   links, introduced in 1.48.1: the resolution probe fetched MP4
   files through the text-only JS bridge, which quoted whole
