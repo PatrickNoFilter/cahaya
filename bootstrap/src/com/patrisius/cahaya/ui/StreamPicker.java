@@ -85,7 +85,11 @@ public class StreamPicker {
      *  columns fit across the 95%-wide dialog; the focused one
      *  sits centered with its neighbours peeking on both sides. */
     private static final int COL_WIDTH_DP = 300;
-    /** v1.40.0: height of a column's vertical list on TV. */
+    /** v1.40.0: height of a column's vertical list on TV.
+     *  v1.48.1: this is now a CAP — the actual height is computed
+     *  from the screen (see colHeightDp) so the dialog fits and
+     *  deep options never land in a clipped zone below the
+     *  visible screen. */
     private static final int COL_HEIGHT_DP = 480;
     /** v1.41.0: focused-option pill — a soft translucent accent
      *  background behind the focused link, so the cursor reads
@@ -483,7 +487,7 @@ public class StreamPicker {
             ScrollView sv = new ScrollView(activity);
             sv.setVerticalScrollBarEnabled(false);
             sv.setLayoutParams(new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, COL_HEIGHT_DP)));
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, colHeightDp(activity))));
             sv.addView(list);
             ref.sv = sv;
             col.addView(sv);
@@ -725,5 +729,18 @@ public class StreamPicker {
 
     private static int dp(Activity a, int v) {
         return (int) (v * a.getResources().getDisplayMetrics().density);
+    }
+
+    /** v1.48.1: column list height that fits the screen. The fixed
+     *  480dp overflowed a 540dp-tall TV screen once the dialog
+     *  title, column header and button bar were added, clipping
+     *  the bottom of every column off-screen — options from about
+     *  the 6th down vanished when focused. Screen height minus
+     *  ~200dp of dialog chrome, capped at COL_HEIGHT_DP, floored
+     *  at 240dp. */
+    private static int colHeightDp(Activity a) {
+        android.util.DisplayMetrics dm = a.getResources().getDisplayMetrics();
+        int screenDp = (int) (dm.heightPixels / dm.density);
+        return Math.max(240, Math.min(COL_HEIGHT_DP, screenDp - 200));
     }
 }

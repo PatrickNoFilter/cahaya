@@ -391,6 +391,57 @@ function qualityNum(v) {
   var m = String(v || "").match(/(\d{3,4})/);
   return m ? parseInt(m[1], 10) : 0;
 }
+
+// v1.48.1: real video height from an MP4's tkhd box (first 2MB
+// range read, 5s timeout). Returns 0 when unreadable (non-MP4,
+// moov outside the range, network failure) — the caller then
+// keeps the backend's label.
+// v1.48.2: in-app, the probe runs in Java via window.__probeHeight
+// (the text fetch bridge must never carry binary bodies — v1.48.1
+// ANR). The fetch-based path below is only for Node test harnesses.
+async function probeHeight(s) {
+  try {
+    if (!s.url || s.url.indexOf(".mp4") < 0) return 0;
+    if (typeof window !== "undefined" && window.__probeHeight) {
+      return await window.__probeHeight(s.url, s.headers || {});
+    }
+    var hdrs = Object.assign({}, s.headers || {}, { Range: "bytes=0-2097151" });
+    var ctl = (typeof AbortController !== "undefined") ? new AbortController() : null;
+    var timer = ctl ? setTimeout(function () { ctl.abort(); }, 5000) : null;
+    var res = await fetch(s.url, { headers: hdrs, signal: ctl ? ctl.signal : undefined });
+    if (timer) clearTimeout(timer);
+    if (!res.ok && res.status !== 206) return 0;
+    var buf;
+    if (res.body && res.body.getReader) {
+      var reader = res.body.getReader();
+      var chunks = [], total = 0;
+      while (total < 2097152) {
+        var rd = await reader.read();
+        if (rd.done) break;
+        chunks.push(rd.value); total += rd.value.length;
+      }
+      try { reader.cancel(); } catch (eR) {}
+      buf = new Uint8Array(total);
+      var off = 0;
+      for (var ci = 0; ci < chunks.length; ci++) { buf.set(chunks[ci], off); off += chunks[ci].length; }
+    } else {
+      buf = new Uint8Array(await res.arrayBuffer());
+    }
+    for (var i = 4; i + 4 <= buf.length; i++) {
+      if (buf[i] === 0x74 && buf[i + 1] === 0x6b && buf[i + 2] === 0x68 && buf[i + 3] === 0x64) {
+        var size = ((buf[i - 4] << 24) | (buf[i - 3] << 16) | (buf[i - 2] << 8) | buf[i - 1]) >>> 0;
+        if (size < 16 || i - 4 + size > buf.length) continue;
+        var wOff = i - 4 + size - 8, hOff = i - 4 + size - 4;
+        var w = (((buf[wOff] << 24) | (buf[wOff + 1] << 16) | (buf[wOff + 2] << 8) | buf[wOff + 3]) >>> 0) / 65536;
+        var h = (((buf[hOff] << 24) | (buf[hOff + 1] << 16) | (buf[hOff + 2] << 8) | buf[hOff + 3]) >>> 0) / 65536;
+        h = Math.round(h);
+        if (w > 0 && h >= 144 && h <= 4320) return h;
+      }
+    }
+    return 0;
+  } catch (e) { return 0; }
+}
+
 function audioLabel(stream, fallback) {
   var raw = stream.languageName || stream.lanName || stream.language
     || stream.lan || fallback || "Unknown";
@@ -586,16 +637,28 @@ async function getStreamLinks(subjectId, season, episode, mediaTitle, mediaType)
       console.log("[MovieBox TV Stream Fetch Error] ID: " + item.id + " " + e.message);
     }
   }
-  var rank = { "2160p": 2160, "4k": 2160, "1440p": 1440, "1080p": 1080,
-    "720p": 720, "480p": 480, "360p": 360, "240p": 240, "auto": 1 };
-  var seenUrl = {};
-  allStreams = allStreams.filter(function (s) {
-    if (seenUrl[s.url]) return false;
-    seenUrl[s.url] = true; return true;
+  // v1.48.1: the backend now serves ONE file per dub under several
+  // resolution labels (480/720/1080 -> same URL, labels inflated;
+  // verified 2026-12-01: a "480p" row whose file is really 720p, a
+  // "1080p" row whose file is really 540p). Dedupe by URL keeping
+  // the highest label, then probe each file's real resolution so
+  // the picker shows the truth; probe failures keep the label.
+  // Sort by real height.
+  var byUrl = {};
+  allStreams.forEach(function (s) {
+    var cur = byUrl[s.url];
+    if (!cur || qualityNum(s.quality) > qualityNum(cur.quality)) byUrl[s.url] = s;
   });
+  allStreams = Object.keys(byUrl).map(function (u) { return byUrl[u]; });
+  await Promise.all(allStreams.map(async function (s) {
+    var h = await probeHeight(s);
+    if (h > 0) {
+      s.quality = h + "p";
+      s.title = s.title.replace(/ - (?:\d{3,4}p|Auto) \(/, " - " + h + "p (");
+    }
+  }));
   allStreams.sort(function (a, b) {
-    return (rank[(b.quality || "").toLowerCase()] || 0)
-      - (rank[(a.quality || "").toLowerCase()] || 0);
+    return qualityNum(b.quality) - qualityNum(a.quality);
   });
   // v1.34.2 diag: how many streams carry provider subtitles (and how
   // many subs each) — the picker still shows "None found" on 1.34.1.

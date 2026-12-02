@@ -376,6 +376,21 @@ public class JsScraperRunner {
             + "  var id = ++window.__fetchSeq; window.__fetchPending[id] = { resolve: resolve, reject: reject };"
             + "  try { CahayaBridge.fetch(id, String(url), JSON.stringify(options || {})); }"
             + "  catch (e) { reject(e); } }); };"
+            // v1.48.2: MP4 resolution probe. The binary work happens in
+            // Java (capped range read + tkhd scan); only the integer
+            // height crosses back. 8s JS-side timeout -> 0 (caller
+            // keeps the backend label). Never fetch MP4s through
+            // window.fetch: the text bridge quotes whole bodies on
+            // the main thread (v1.48.1 ANR).
+            + "window.__probeSeq = 0; window.__probePending = {};"
+            + "window.__probeDeliver = function(id, h) { var p = window.__probePending[id];"
+            + "  if (!p) return; delete window.__probePending[id]; p(h | 0); };"
+            + "window.__probeHeight = function(url, headers) { return new Promise(function(resolve) {"
+            + "  var id = ++window.__probeSeq; window.__probePending[id] = resolve;"
+            + "  setTimeout(function() { if (window.__probePending[id]) {"
+            + "    delete window.__probePending[id]; resolve(0); } }, 8000);"
+            + "  try { CahayaBridge.probeHeight(id, String(url), JSON.stringify(headers || {})); }"
+            + "  catch (e) { delete window.__probePending[id]; resolve(0); } }); };"
             + "window.__loadProvider = function(code) {"
             + "  var module = { exports: {} }; var exports = module.exports;"
             + "  function require(name) {"
@@ -447,23 +462,26 @@ public class JsScraperRunner {
                         } catch (Exception ignored) { }
                         fileLog("fetch " + url + " -> " + status
                                 + " bytes=" + text.length());
+                        // v1.48.2: quote on this io thread, not the
+                        // main thread — quoting a large body on main
+                        // froze the UI into an ANR (v1.48.1).
+                        final String js = "window.__fetchDeliver(" + id + ", " + status + ", "
+                                + (ok ? "true" : "false") + ", "
+                                + JSONObject.quote(text) + ", "
+                                + JSONObject.quote(hdrs.toString()) + ");";
                         main.post(new Runnable() {
                             @Override public void run() {
                                 if (finished || webView == null) return;
-                                webView.evaluateJavascript(
-                                        "window.__fetchDeliver(" + id + ", " + status + ", "
-                                                + (ok ? "true" : "false") + ", "
-                                                + JSONObject.quote(text) + ", "
-                                                + JSONObject.quote(hdrs.toString()) + ");", null);
+                                webView.evaluateJavascript(js, null);
                             }
                         });
                     } catch (final Exception e) {
+                        final String js = "window.__fetchReject(" + id + ", "
+                                + JSONObject.quote(String.valueOf(e.getMessage())) + ");";
                         main.post(new Runnable() {
                             @Override public void run() {
                                 if (finished || webView == null) return;
-                                webView.evaluateJavascript(
-                                        "window.__fetchReject(" + id + ", "
-                                                + JSONObject.quote(String.valueOf(e.getMessage())) + ");", null);
+                                webView.evaluateJavascript(js, null);
                             }
                         });
                     } finally {
@@ -471,6 +489,81 @@ public class JsScraperRunner {
                     }
                 }
             });
+        }
+
+        /**
+         * v1.48.2: real MP4 video height for the MovieBox providers.
+         * Reads at most the first 2MB (Range request, hard cap),
+         * scans the tkhd box here in Java, and posts back only the
+         * integer height. Binary bodies must never go through
+         * fetch(): the text bridge quotes whole bodies, which froze
+         * the main thread into an ANR in v1.48.1.
+         */
+        @JavascriptInterface
+        public void probeHeight(final int id, final String url, final String headersJson) {
+            io.execute(new Runnable() {
+                @Override public void run() {
+                    int h = 0;
+                    HttpURLConnection c = null;
+                    try {
+                        c = (HttpURLConnection) new URL(url).openConnection();
+                        c.setConnectTimeout(8000);
+                        c.setReadTimeout(10000);
+                        c.setRequestProperty("User-Agent", UA);
+                        try {
+                            JSONObject headers = new JSONObject(headersJson);
+                            java.util.Iterator<String> keys = headers.keys();
+                            while (keys.hasNext()) {
+                                String k = keys.next();
+                                c.setRequestProperty(k, headers.optString(k));
+                            }
+                        } catch (Exception ignored) { }
+                        c.setRequestProperty("Range", "bytes=0-2097151");
+                        int status = c.getResponseCode();
+                        if (status == 200 || status == 206) {
+                            InputStream in = c.getInputStream();
+                            byte[] buf = new byte[2097152];
+                            int total = 0, n;
+                            while (total < buf.length
+                                    && (n = in.read(buf, total, buf.length - total)) != -1) {
+                                total += n;
+                            }
+                            h = mp4Height(buf, total);
+                        }
+                    } catch (Exception ignored) {
+                    } finally {
+                        if (c != null) c.disconnect();
+                    }
+                    final int fh = h;
+                    main.post(new Runnable() {
+                        @Override public void run() {
+                            if (finished || webView == null) return;
+                            webView.evaluateJavascript(
+                                    "window.__probeDeliver(" + id + ", " + fh + ");", null);
+                        }
+                    });
+                }
+            });
+        }
+
+        /** Height from an MP4 tkhd box (last 8 bytes: width/height
+         *  as 16.16 fixed point). 0 when no plausible tkhd found. */
+        private static int mp4Height(byte[] b, int len) {
+            for (int i = 4; i + 4 <= len; i++) {
+                if (b[i] == 0x74 && b[i + 1] == 0x6b && b[i + 2] == 0x68 && b[i + 3] == 0x64) {
+                    long size = ((b[i - 4] & 0xffL) << 24) | ((b[i - 3] & 0xffL) << 16)
+                            | ((b[i - 2] & 0xffL) << 8) | (b[i - 1] & 0xffL);
+                    if (size < 16 || i - 4 + size > len) continue;
+                    int wOff = (int) (i - 4 + size - 8);
+                    int hOff = (int) (i - 4 + size - 4);
+                    long w = (((b[wOff] & 0xffL) << 24) | ((b[wOff + 1] & 0xffL) << 16)
+                            | ((b[wOff + 2] & 0xffL) << 8) | (b[wOff + 3] & 0xffL)) / 65536;
+                    long h = (((b[hOff] & 0xffL) << 24) | ((b[hOff + 1] & 0xffL) << 16)
+                            | ((b[hOff + 2] & 0xffL) << 8) | (b[hOff + 3] & 0xffL)) / 65536;
+                    if (w > 0 && h >= 144 && h <= 4320) return (int) h;
+                }
+            }
+            return 0;
         }
 
         @JavascriptInterface
@@ -731,7 +824,16 @@ public class JsScraperRunner {
         StringBuilder sb = new StringBuilder();
         char[] buf = new char[8192];
         int n;
-        while ((n = r.read(buf)) != -1) sb.append(buf, 0, n);
+        // v1.48.2: cap at 16MB chars. Providers fetch JSON/HTML;
+        // nothing legitimate is near this. An unbounded read of a
+        // binary body is what ANR'd v1.48.1.
+        while ((n = r.read(buf)) != -1) {
+            sb.append(buf, 0, n);
+            if (sb.length() > 16 * 1024 * 1024) {
+                fileLog("readAll truncated at 16MB");
+                break;
+            }
+        }
         return sb.toString();
     }
 }

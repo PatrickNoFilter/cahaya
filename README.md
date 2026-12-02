@@ -10,8 +10,8 @@ Nuvio and CloudStream — with support for community addons and plugins.
 ## Releases
 
 One codebase, one universal APK per build (arm64-v8a + armeabi-v7a,
-TV + phone UI auto-detected). Current release: **1.48.0** (build
-169) — the same build runs on the phone and on the TV box.
+TV + phone UI auto-detected). Current release: **1.48.2** (build
+171) — the same build runs on the phone and on the TV box.
 
 Install: phone — download the APK and tap it (My Files → Internal
 storage → Download). Box — sideload with
@@ -20,10 +20,27 @@ incremental install reports Success without installing a ~111 MB
 APK). The APK is ~111 MB because it bundles the libmpv player, the
 in-app torrent engine and a bundled Python + yt-dlp for YouTube
 live channels. No Play Store release yet; the APK is attached to
-the GitHub Release (v1.48.0).
+the GitHub Release (v1.48.2).
 
 ### Changelog
 
+- **1.48.2** — Fixes an app freeze (ANR) when fetching MovieBox
+  links, introduced in 1.48.1: the resolution probe fetched MP4
+  files through the text-only JS bridge, which quoted whole
+  response bodies on the main thread. The probe now runs in Java
+  (capped 2MB range read + MP4 header scan); the bridge also
+  caps reads at 16MB and builds its JS payload off the main
+  thread.
+- **1.48.1** — Stream picker: the column height is now computed
+  from the screen height (a fixed 480dp overflowed 540dp-tall TV
+  screens and clipped deep options off-screen, so the cursor
+  vanished scrolling down). MovieBox rows now show each file's
+  real resolution — the backend serves one encode per dub under
+  inflated labels (480p/720p/1080p → same file) — measured from
+  the MP4 header and sorted by true height, so a genuine 1080p
+  file shows as 1080p. Phone provider presents the current
+  official MovieBox identity (com.community.oneroom
+  4.0.04.1127.03).
 - **1.48.0** — A series episode that plays to the end now
   auto-advances to the next episode (same source first, picker
   fallback); only a real end counts (time-pos within 10 s of
