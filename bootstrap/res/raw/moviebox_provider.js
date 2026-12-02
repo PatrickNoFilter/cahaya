@@ -991,6 +991,34 @@ async function getFilteredList(channelId, country, year, genre, sort, page, perP
   }
 }
 
+// ---------------- subject detail (v1.48.4) ----------------
+// One subject's title/year/episode count, for the player's
+// Next/Previous fallback when no catalog resolves the title:
+// the app synthesizes the episode list from this.
+async function getSubjectDetail(subjectId) {
+  try {
+    var r = await mbRequest("GET", API_BASE + "/wefeed-mobile-bff/subject-api/get?subjectId=" + subjectId, null);
+    var d = r.data && r.data.data;
+    if (!d) return null;
+    var eps = 0;
+    if (d.resourceDetectors && d.resourceDetectors[0] && d.resourceDetectors[0].totalEpisode) {
+      eps = parseInt(d.resourceDetectors[0].totalEpisode, 10) || 0;
+    }
+    return {
+      title: d.title || "",
+      year: d.releaseDate ? d.releaseDate.substring(0, 4) : "",
+      episodes: eps,
+      poster: d.cover && d.cover.url ? d.cover.url : "",
+      desc: d.description || "",
+      genre: d.genre || "",
+      rating: d.imdbRatingValue ? String(d.imdbRatingValue) : ""
+    };
+  } catch (e) {
+    console.log("[MovieBox] subject detail error: " + (e && e.message ? e.message : e));
+    return null;
+  }
+}
+
 // ---------------- entry point ----------------
 async function getStreams(tmdbId, mediaType, seasonNum, episodeNum, title, year) {
   try {
@@ -1013,4 +1041,4 @@ async function getStreams(tmdbId, mediaType, seasonNum, episodeNum, title, year)
   }
 }
 
-module.exports = { getStreams, getHomeRows, getFilteredList };
+module.exports = { getStreams, getHomeRows, getFilteredList, getSubjectDetail };

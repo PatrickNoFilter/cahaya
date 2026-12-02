@@ -32,6 +32,7 @@ import is.xyz.mpv.MPVLib;
 import com.patrisius.cahaya.CahayaApp;
 import com.patrisius.cahaya.R;
 import com.patrisius.cahaya.addon.AddonManager;
+import com.patrisius.cahaya.addon.CatalogItem;
 import com.patrisius.cahaya.addon.MetaDetails;
 import com.patrisius.cahaya.addon.StreamItem;
 import com.patrisius.cahaya.addon.SubtitleItem;
@@ -1184,11 +1185,11 @@ public class PlayerActivity extends Activity implements MPVLib.EventObserver {
             }
             seriesId = sb.toString();
         } catch (Exception e) { return; }
-        final AddonManager mgr = ((CahayaApp) getApplication()).addons();
         // v1.45.2: TMDB-merged titles, so the flash shows the real
         // episode title even when Cinemeta only has "Episode N".
-        mgr.metaWithEpisodeTitles(seriesId.startsWith("tmdb:") ? AddonManager.TMDB_ADDON
-                : AddonManager.DEFAULT_ADDON, "series", seriesId,
+        // v1.48.4: through fetchSeriesMeta so MovieBox-launched
+        // playback resolves too.
+        fetchSeriesMeta(seriesId,
                 new AddonManager.Callback<MetaDetails>() {
                     @Override public void onResult(MetaDetails meta) {
                         if (destroyed || meta == null) return;
@@ -1287,6 +1288,146 @@ public class PlayerActivity extends Activity implements MPVLib.EventObserver {
 
     /** v1.45.0: the Next/Previous picker shared — delta +1 steps to
      *  the next episode, -1 to the previous one. */
+    /** v1.48.4: series meta for Next/Previous + the episode list.
+     *  MovieBox-launched playback carries a synthetic series id
+     *  ("browse_moviebox_<sid>") that Cinemeta cannot resolve —
+     *  the meta fetch used to fail outright ("Couldn't load
+     *  series info") and no provider ever ran. Resolve it: clean
+     *  title -> Cinemeta search -> real meta, adopting the real
+     *  video id so later Next/Previous and history saves use it.
+     *  If Cinemeta does not carry the title, synthesize the meta
+     *  from the MovieBox subject detail (real title/year/episode
+     *  count) so Next/Previous still work through MovieBox. */
+    private void fetchSeriesMeta(final String seriesId,
+            final AddonManager.Callback<MetaDetails> cb) {
+        final AddonManager mgr = ((CahayaApp) getApplication()).addons();
+        boolean mbSourced = seriesId != null
+                && (seriesId.startsWith("browse_moviebox_")
+                || seriesId.startsWith("trending_moviebox_"));
+        if (!mbSourced) {
+            // v1.5.0: TMDB-sourced series fetch meta from the TMDB
+            // addon. v1.45.2: TMDB-merged episode titles.
+            mgr.metaWithEpisodeTitles(seriesId != null && seriesId.startsWith("tmdb:")
+                    ? AddonManager.TMDB_ADDON : AddonManager.DEFAULT_ADDON,
+                    "series", seriesId, cb);
+            return;
+        }
+        final String subjectId = seriesId.replaceFirst("^(browse|trending)_moviebox_", "");
+        final Runnable subjectFallback = () -> {
+            if (destroyed) return;
+            new JsScraperRunner(this, JsScraperRunner.PROVIDER_MOVIEBOX)
+                    .runSubjectDetail(subjectId, new JsScraperRunner.HomeRowsCallback() {
+                        @Override public void onResult(String json) {
+                            if (destroyed) return;
+                            try {
+                                org.json.JSONObject d = new org.json.JSONObject(json);
+                                int eps = d.optInt("episodes", 0);
+                                String name = d.optString("title", "");
+                                if (eps <= 0 || name.isEmpty()) {
+                                    cb.onError(new Exception("no subject detail"));
+                                    return;
+                                }
+                                String p = d.optString("poster", "");
+                                MetaDetails meta = MetaDetails.fromMovieBox(seriesId,
+                                        "series", name,
+                                        p.isEmpty() ? poster : p,
+                                        d.optString("desc", ""),
+                                        d.optString("year", ""),
+                                        d.optString("genre", ""),
+                                        d.optString("rating", ""), eps);
+                                cb.onResult(meta);
+                            } catch (Exception e) {
+                                cb.onError(e);
+                            }
+                        }
+
+                        @Override public void onError(String message) {
+                            if (destroyed) return;
+                            cb.onError(new Exception(message));
+                        }
+                    });
+        };
+        final String clean = cleanDisplayTitle(title);
+        if (clean.isEmpty()) {
+            subjectFallback.run();
+            return;
+        }
+        final String extra;
+        try {
+            extra = "search=" + java.net.URLEncoder.encode(clean, "UTF-8");
+        } catch (Exception e) {
+            subjectFallback.run();
+            return;
+        }
+        mgr.catalogExtra(AddonManager.DEFAULT_ADDON, "series", "top", extra,
+                new AddonManager.Callback<java.util.List<CatalogItem>>() {
+                    @Override public void onResult(java.util.List<CatalogItem> items) {
+                        if (destroyed) return;
+                        CatalogItem found = null;
+                        if (items != null) {
+                            for (CatalogItem c : items) {
+                                if (c.name != null && c.name.equalsIgnoreCase(clean)) {
+                                    found = c;
+                                    break;
+                                }
+                            }
+                            if (found == null && !items.isEmpty()) found = items.get(0);
+                        }
+                        if (found == null || found.id == null) {
+                            subjectFallback.run();
+                            return;
+                        }
+                        final String resolvedId = found.id;
+                        mgr.metaWithEpisodeTitles(AddonManager.DEFAULT_ADDON, "series",
+                                resolvedId, new AddonManager.Callback<MetaDetails>() {
+                                    @Override public void onResult(MetaDetails meta) {
+                                        if (destroyed) return;
+                                        // Adopt the real video id so later
+                                        // Next/Previous, history saves and
+                                        // subtitle lookups use it.
+                                        String[] parts = videoId != null
+                                                ? videoId.split(":") : new String[0];
+                                        if (parts.length >= 3) {
+                                            videoId = resolvedId + ":"
+                                                    + parts[parts.length - 2] + ":"
+                                                    + parts[parts.length - 1];
+                                        }
+                                        cb.onResult(meta);
+                                    }
+
+                                    @Override public void onError(Exception e) {
+                                        if (destroyed) return;
+                                        subjectFallback.run();
+                                    }
+                                });
+                    }
+
+                    @Override public void onError(Exception e) {
+                        if (destroyed) return;
+                        subjectFallback.run();
+                    }
+                });
+    }
+
+    /** v1.48.4: recover the series name from a display title
+     *  ("S1E20 - Sunshine Through the Rain - Episode 20" ->
+     *  "Sunshine Through the Rain"). Same cleaning as
+     *  MainActivity's history-title cleaner. */
+    private static String cleanDisplayTitle(String t) {
+        if (t == null) return "";
+        String s = t.trim();
+        boolean hadPrefix = java.util.regex.Pattern
+                .compile("^S\\d+E\\d+\\s*-\\s*", java.util.regex.Pattern.CASE_INSENSITIVE)
+                .matcher(s).lookingAt();
+        s = s.replaceFirst("(?i)^S\\d+E\\d+\\s*-\\s*", "");
+        s = s.replaceFirst("(?i)\\s*-\\s*Episode\\s+\\d+\\s*$", "");
+        if (hadPrefix) {
+            int i = s.lastIndexOf(" - ");
+            if (i > 0) s = s.substring(0, i);
+        }
+        return s.trim();
+    }
+
     private void openAdjacentEpisodePicker(final int delta, final boolean auto) {
         if (!"series".equals(type) || videoId == null) {
             hint(delta > 0 ? "No next episode" : "No previous episode");
@@ -1324,12 +1465,11 @@ public class PlayerActivity extends Activity implements MPVLib.EventObserver {
         final AlertDialog progress = LoadingDialog.show(this,
                 delta > 0 ? "Finding next episode…" : "Finding previous episode…");
 
-        final AddonManager mgr = ((CahayaApp) getApplication()).addons();
-        // v1.5.0: TMDB-sourced series fetch meta from the TMDB addon.
-        // v1.45.2: TMDB-merged titles, so the picker title is the
-        // real episode title even when Cinemeta only has "Episode N".
-        mgr.metaWithEpisodeTitles(seriesId.startsWith("tmdb:") ? AddonManager.TMDB_ADDON
-                : AddonManager.DEFAULT_ADDON, "series", seriesId,
+        // v1.48.4: fetchSeriesMeta resolves MovieBox synthetic
+        // series ids (browse_moviebox_/trending_moviebox_) that
+        // Cinemeta cannot answer for; normal ids take the direct
+        // meta path as before.
+        fetchSeriesMeta(seriesId,
                 new AddonManager.Callback<MetaDetails>() {
                     @Override public void onResult(MetaDetails meta) {
                         if (destroyed) return;
@@ -1395,11 +1535,8 @@ public class PlayerActivity extends Activity implements MPVLib.EventObserver {
         } catch (Exception e) { hint("No episode list for this title"); return; }
 
         final AlertDialog progress = LoadingDialog.show(this, "Loading episodes…");
-        final AddonManager mgr = ((CahayaApp) getApplication()).addons();
-        // v1.45.2: TMDB-merged titles, so the list shows the real
-        // episode title even when Cinemeta only has "Episode N".
-        mgr.metaWithEpisodeTitles(seriesId.startsWith("tmdb:") ? AddonManager.TMDB_ADDON
-                : AddonManager.DEFAULT_ADDON, "series", seriesId,
+        // v1.48.4: same MovieBox-id resolution as Next/Previous.
+        fetchSeriesMeta(seriesId,
                 new AddonManager.Callback<MetaDetails>() {
                     @Override public void onResult(MetaDetails meta) {
                         if (destroyed) return;

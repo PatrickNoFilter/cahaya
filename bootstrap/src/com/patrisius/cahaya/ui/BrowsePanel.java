@@ -70,6 +70,13 @@ public class BrowsePanel {
 
     private int page = 1;
     private boolean loading = false;
+    // v1.48.4: fetch generation — bumped on every filter change so
+    // a slow response for an older chip state is dropped instead
+    // of overwriting the grid (2026-12-02: the 2026 chip showed
+    // the previous no-year response because loadPage() no-opped
+    // while that fetch was in flight). Same pattern as the Search
+    // screen's searchSeq.
+    private int loadGen = 0;
     private boolean hasMore = true;
     private int decadeRetries = 0;
     private boolean alive = true;
@@ -197,6 +204,8 @@ public class BrowsePanel {
     }
 
     private void resetAndReload() {
+        loadGen++;
+        loading = false;
         page = 1;
         hasMore = true;
         decadeRetries = 0;
@@ -230,6 +239,7 @@ public class BrowsePanel {
     private void loadPage() {
         if (loading || !hasMore) return;
         loading = true;
+        final int gen = loadGen;
         statusView.setText("Loading…");
         String channelId = "series".equals(type) ? "2" : "1";
         String apiYear = isDecade(yearSel) ? "" : yearSel;
@@ -240,7 +250,7 @@ public class BrowsePanel {
                         new JsScraperRunner.HomeRowsCallback() {
                             @Override
                             public void onResult(String json) {
-                                if (!alive) return;
+                                if (!alive || gen != loadGen) return;
                                 loading = false;
                                 int added = 0;
                                 try {
@@ -285,7 +295,7 @@ public class BrowsePanel {
 
                             @Override
                             public void onError(String message) {
-                                if (!alive) return;
+                                if (!alive || gen != loadGen) return;
                                 loading = false;
                                 statusView.setText("Couldn't load: " + message);
                             }

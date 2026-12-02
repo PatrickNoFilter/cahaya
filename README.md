@@ -10,8 +10,8 @@ Nuvio and CloudStream — with support for community addons and plugins.
 ## Releases
 
 One codebase, one universal APK per build (arm64-v8a + armeabi-v7a,
-TV + phone UI auto-detected). Current release: **1.48.3** (build
-172) — the same build runs on the phone and on the TV box.
+TV + phone UI auto-detected). Current release: **1.48.4** (build
+173) — the same build runs on the phone and on the TV box.
 
 Install: phone — download the APK and tap it (My Files → Internal
 storage → Download). Box — sideload with
@@ -20,10 +20,29 @@ incremental install reports Success without installing a ~111 MB
 APK). The APK is ~111 MB because it bundles the libmpv player, the
 in-app torrent engine and a bundled Python + yt-dlp for YouTube
 live channels. No Play Store release yet; the APK is attached to
-the GitHub Release (v1.48.3).
+the GitHub Release (v1.48.4).
 
 ### Changelog
 
+- **1.48.4** — Three fixes for MovieBox-sourced titles. (1)
+  Playing History resume found no links for titles first played
+  from MovieBox Browse/Trending: their synthetic ids
+  (`browse_moviebox_…`) can't be resolved by Cinemeta, so
+  scrapers searched the episode display title ("S1E20 - X -
+  Episode 20") with no TMDB id. History resume now resolves
+  the real catalog identity (clean title → Cinemeta search →
+  meta), migrates the stored entry to the real id, and falls
+  back to the clean title so MovieBox still matches. (2) The
+  player's Previous/Next buttons and episode list were dead
+  for the same playback ("Couldn't load series info", no
+  provider ever ran) — they now resolve the same way, and if
+  Cinemeta lacks the title the episode list is synthesized
+  from the MovieBox subject detail (new `getSubjectDetail`
+  provider call). (3) The Browse filter could show stale
+  results: a chip tap while a fetch was in flight never
+  started its own fetch, so the previous filter's response
+  overwrote the grid. A generation guard now drops stale
+  responses; the grid always matches the chips.
 - **1.48.3** — Fixes a crash when navigating onto a Search
   result: the row-header scroll helper cast each view parent to
   `View` while walking up the hierarchy, and for Search cards

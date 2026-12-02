@@ -158,6 +158,11 @@ public class JsScraperRunner {
     private String filterSort;
     private int filterPage;
     private int filterPerPage;
+    // v1.48.4: subject-detail mode — runs the provider's
+    // getSubjectDetail() (MovieBox /subject-api/get) and returns
+    // the detail JSON via HomeRowsCallback.
+    private boolean subjectMode;
+    private String subjectId;
     private int tmdbId;
     private String jsType;
     private int season;
@@ -247,6 +252,18 @@ public class JsScraperRunner {
         startWebView();
     }
 
+    /** v1.48.4: run the provider's getSubjectDetail(subjectId) —
+     *  one MovieBox subject's title/year/episode count. The result
+     *  arrives as raw JSON (an object, or "null") via
+     *  HomeRowsCallback, like filtered-list mode. */
+    public void runSubjectDetail(String subjectId, HomeRowsCallback cb) {
+        fileLog("RUN SUBJECT " + providerId + " id=" + subjectId);
+        this.subjectMode = true;
+        this.subjectId = subjectId;
+        this.homePending = cb;
+        startWebView();
+    }
+
     /** Shared headless-WebView setup for run() and runHomeRows().
      *  Must be called on the main thread. */
     private void startWebView() {
@@ -317,7 +334,15 @@ public class JsScraperRunner {
                         // v1.47.0: filtered-list mode calls
                         // getFilteredList() the same way.
                         String call;
-                        if (filterMode) {
+                        if (subjectMode) {
+                            call = "(function(){ try { var p = window.__providerExports.getSubjectDetail("
+                                    + JSONObject.quote(subjectId != null ? subjectId : "") + ");"
+                                    + " Promise.resolve(p).then(function(detail){"
+                                    + "   try { CahayaBridge.onHomeRows(JSON.stringify(detail || null)); }"
+                                    + "   catch (e) { CahayaBridge.onError('stringify: ' + e.message); } })"
+                                    + " .catch(function(e){ CahayaBridge.onError(e && e.message ? e.message : String(e)); });"
+                                    + " } catch (e) { CahayaBridge.onError(e.message); } })();";
+                        } else if (filterMode) {
                             call = "(function(){ try { var p = window.__providerExports.getFilteredList("
                                     + JSONObject.quote(filterChannelId != null ? filterChannelId : "2") + ", "
                                     + JSONObject.quote(filterCountry != null ? filterCountry : "") + ", "

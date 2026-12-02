@@ -1070,6 +1070,19 @@ public class MainActivity extends Activity {
             }
             derivedMovieDbId = d;
         }
+        // v1.48.4: MovieBox Browse/Trending history items carry a
+        // synthetic id ("browse_moviebox_<sid>:1:20") that Cinemeta
+        // cannot resolve, and the stored title is the episode
+        // display title — the meta lookup below always failed for
+        // them, so scrapers searched "S1E20 - X - Episode 20" with
+        // tmdbId 0 and found nothing (2026-12-02, Sunshine Through
+        // the Rain). Resolve the real identity instead.
+        if (seriesId != null && (seriesId.startsWith("browse_moviebox_")
+                || seriesId.startsWith("trending_moviebox_"))) {
+            resolveMbHistoryItem(it, cleanHistoryTitle(it.title),
+                    fSeason, fEpisode, progress);
+            return;
+        }
         // v1.45.2: TMDB-merged episode titles, so a stored
         // "Episode N" title can be replaced with the real one
         // before the picker shows it.
@@ -1079,55 +1092,160 @@ public class MainActivity extends Activity {
                 new AddonManager.Callback<com.patrisius.cahaya.addon.MetaDetails>() {
                     @Override
                     public void onResult(com.patrisius.cahaya.addon.MetaDetails d) {
-                        int year = 0;
-                        if (d.releaseInfo != null) {
-                            java.util.regex.Matcher ym = java.util.regex.Pattern
-                                    .compile("\\b(19|20)\\d{2}\\b")
-                                    .matcher(d.releaseInfo);
-                            if (ym.find()) {
-                                try {
-                                    year = Integer.parseInt(ym.group());
-                                } catch (Exception ignored) {
-                                }
-                            }
-                        }
-                        // v1.45.2: if the stored history title ends
-                        // in a generic "Episode N", rebuild it with
-                        // the real episode title from the merged
-                        // meta, so the picker shows the real title.
-                        if ("series".equals(it.type) && d != null && d.videos != null
-                                && fSeason > 0 && fEpisode > 0) {
-                            String stored = it.title != null ? it.title.trim() : "";
-                            boolean storedGeneric = stored
-                                    .toLowerCase(java.util.Locale.ROOT)
-                                    .endsWith("episode " + fEpisode);
-                            if (storedGeneric) {
-                                for (com.patrisius.cahaya.addon.MetaDetails.VideoInfo vi
-                                        : d.videos) {
-                                    if (vi.season == fSeason && vi.episode == fEpisode
-                                            && vi.title != null
-                                            && !vi.title.trim().isEmpty()
-                                            && !com.patrisius.cahaya.addon.AddonManager
-                                                    .isGenericEpisodeTitle(vi)) {
-                                        it.title = "S" + fSeason + "E" + fEpisode + " - "
-                                                + (d.name != null ? d.name : "")
-                                                + " - " + vi.title;
-                                        break;
-                                    }
-                                }
-                            }
-                        }
-                        collectHistoryStreams(it, d.name, year,
-                                d.moviedbId != 0 ? d.moviedbId : derivedMovieDbId,
-                                fSeason, fEpisode, progress);
+                        historyMetaReady(it, d, fSeason, fEpisode, progress,
+                                it.videoId, derivedMovieDbId);
                     }
 
                     @Override
                     public void onError(Exception e) {
                         collectHistoryStreams(it, it.title, 0, derivedMovieDbId,
-                                fSeason, fEpisode, progress);
+                                fSeason, fEpisode, progress, it.videoId);
                     }
                 });
+    }
+
+    /** v1.48.4: recover the series/movie name from a stored
+     *  history display title ("S1E20 - Sunshine Through the Rain
+     *  - Episode 20" -> "Sunshine Through the Rain"). The display
+     *  format is "S<s>E<e> - <Series> - <EpisodeTitle>", so with
+     *  the prefix present the last " - " segment is the episode
+     *  title and drops away. */
+    private static String cleanHistoryTitle(String t) {
+        if (t == null) return "";
+        String s = t.trim();
+        boolean hadPrefix = java.util.regex.Pattern
+                .compile("^S\\d+E\\d+\\s*-\\s*", java.util.regex.Pattern.CASE_INSENSITIVE)
+                .matcher(s).lookingAt();
+        s = s.replaceFirst("(?i)^S\\d+E\\d+\\s*-\\s*", "");
+        s = s.replaceFirst("(?i)\\s*-\\s*Episode\\s+\\d+\\s*$", "");
+        if (hadPrefix) {
+            int i = s.lastIndexOf(" - ");
+            if (i > 0) s = s.substring(0, i);
+        }
+        return s.trim();
+    }
+
+    /** v1.48.4: resolve a MovieBox-sourced history item to its
+     *  real catalog identity: clean title -> Cinemeta search ->
+     *  meta. On success the stored entry is migrated to the real
+     *  video id (same position/poster) and collection proceeds
+     *  with the real title/year/TMDB id. If Cinemeta does not
+     *  carry the title, collection falls back to the clean title
+     *  — MovieBox (the original source) still finds it. */
+    private void resolveMbHistoryItem(final ContinueWatching.Item it, final String clean,
+            final int season, final int episode, final AlertDialog progress) {
+        final Runnable fallback = () -> collectHistoryStreams(it, clean, 0, 0,
+                season, episode, progress, it.videoId);
+        if (clean.isEmpty()) {
+            fallback.run();
+            return;
+        }
+        final String extra;
+        try {
+            extra = "search=" + java.net.URLEncoder.encode(clean, "UTF-8");
+        } catch (Exception e) {
+            fallback.run();
+            return;
+        }
+        mgr.catalogExtra(AddonManager.DEFAULT_ADDON, it.type, "top", extra,
+                new AddonManager.Callback<java.util.List<CatalogItem>>() {
+                    @Override
+                    public void onResult(java.util.List<CatalogItem> items) {
+                        CatalogItem found = null;
+                        if (items != null) {
+                            for (CatalogItem c : items) {
+                                if (c.name != null && c.name.equalsIgnoreCase(clean)) {
+                                    found = c;
+                                    break;
+                                }
+                            }
+                            if (found == null && !items.isEmpty()) found = items.get(0);
+                        }
+                        if (found == null || found.id == null) {
+                            fallback.run();
+                            return;
+                        }
+                        final String resolvedId = found.id;
+                        final String resolvedVideoId = "series".equals(it.type)
+                                ? resolvedId + ":" + season + ":" + episode
+                                : resolvedId;
+                        mgr.metaWithEpisodeTitles(AddonManager.DEFAULT_ADDON, it.type,
+                                resolvedId,
+                                new AddonManager.Callback<com.patrisius.cahaya.addon.MetaDetails>() {
+                                    @Override
+                                    public void onResult(com.patrisius.cahaya.addon.MetaDetails d) {
+                                        ContinueWatching.remove(MainActivity.this, it.videoId);
+                                        it.videoId = resolvedVideoId;
+                                        ContinueWatching.save(MainActivity.this, resolvedVideoId,
+                                                it.title, it.type, it.poster,
+                                                it.position, it.duration);
+                                        historyMetaReady(it, d, season, episode, progress,
+                                                resolvedVideoId, 0);
+                                    }
+
+                                    @Override
+                                    public void onError(Exception e) {
+                                        fallback.run();
+                                    }
+                                });
+                    }
+
+                    @Override
+                    public void onError(Exception e) {
+                        fallback.run();
+                    }
+                });
+    }
+
+    /** Shared tail of the history meta lookup: year parse,
+     *  generic-episode-title repair, then stream collection.
+     *  streamVideoId is the id addons/plugins are queried with —
+     *  the stored videoId normally, the resolved real id for
+     *  MovieBox-sourced items. */
+    private void historyMetaReady(ContinueWatching.Item it,
+            com.patrisius.cahaya.addon.MetaDetails d, int season, int episode,
+            AlertDialog progress, String streamVideoId, int derivedMovieDbId) {
+        int year = 0;
+        if (d.releaseInfo != null) {
+            java.util.regex.Matcher ym = java.util.regex.Pattern
+                    .compile("\\b(19|20)\\d{2}\\b")
+                    .matcher(d.releaseInfo);
+            if (ym.find()) {
+                try {
+                    year = Integer.parseInt(ym.group());
+                } catch (Exception ignored) {
+                }
+            }
+        }
+        // v1.45.2: if the stored history title ends
+        // in a generic "Episode N", rebuild it with
+        // the real episode title from the merged
+        // meta, so the picker shows the real title.
+        if ("series".equals(it.type) && d.videos != null
+                && season > 0 && episode > 0) {
+            String stored = it.title != null ? it.title.trim() : "";
+            boolean storedGeneric = stored
+                    .toLowerCase(java.util.Locale.ROOT)
+                    .endsWith("episode " + episode);
+            if (storedGeneric) {
+                for (com.patrisius.cahaya.addon.MetaDetails.VideoInfo vi
+                        : d.videos) {
+                    if (vi.season == season && vi.episode == episode
+                            && vi.title != null
+                            && !vi.title.trim().isEmpty()
+                            && !com.patrisius.cahaya.addon.AddonManager
+                                    .isGenericEpisodeTitle(vi)) {
+                        it.title = "S" + season + "E" + episode + " - "
+                                + (d.name != null ? d.name : "")
+                                + " - " + vi.title;
+                        break;
+                    }
+                }
+            }
+        }
+        collectHistoryStreams(it, d.name, year,
+                d.moviedbId != 0 ? d.moviedbId : derivedMovieDbId,
+                season, episode, progress, streamVideoId);
     }
 
     /** Stream collection for a history item, after the meta lookup.
@@ -1136,7 +1254,8 @@ public class MainActivity extends Activity {
      *  picker. */
     private void collectHistoryStreams(ContinueWatching.Item it,
             String scraperTitle, int scraperYear, int moviedbId,
-            int season, int episode, AlertDialog progress) {
+            int season, int episode, AlertDialog progress,
+            String streamVideoId) {
         final List<StreamItem> all = new ArrayList<>();
         final List<String> addonUrls = new ArrayList<>(mgr.addonUrls());
         final List<Plugin> enabledPlugins = new ArrayList<>();
@@ -1223,10 +1342,10 @@ public class MainActivity extends Activity {
             }
         };
         for (String base : addonUrls) {
-            mgr.streams(base, it.type, it.videoId, collect);
+            mgr.streams(base, it.type, streamVideoId, collect);
         }
         for (Plugin p : enabledPlugins) {
-            plugins.pluginStreams(p.baseUrl, it.type, it.videoId,
+            plugins.pluginStreams(p.baseUrl, it.type, streamVideoId,
                     new PluginManager.Callback<List<StreamItem>>() {
                         @Override
                         public void onResult(List<StreamItem> items) {
