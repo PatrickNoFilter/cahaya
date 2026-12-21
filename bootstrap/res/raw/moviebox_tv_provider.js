@@ -503,31 +503,39 @@ function collectStreams(playData) {
 // preferred language; the label is the display name + MovieBox.
 async function fetchSubtitles(subjectId, streamId, langLabel, episode) {
   var subs = [];
-  var seen = {};
+  var seenUrl = {};
+  var seenLang = {};
   function pushCaps(caps) {
     if (!Array.isArray(caps)) return;
     caps.forEach(function (c) {
-      if (!c.url || seen[c.url]) return;
-      seen[c.url] = true;
+      if (!c.url || seenUrl[c.url]) return;
       var code = c.lan || c.language || "en";
+      // v1.49.3: both endpoints return the same languages with
+      // different signed URLs — keep one entry per language.
+      if (seenLang[code]) return;
+      seenUrl[c.url] = true;
+      seenLang[code] = true;
       var disp = c.lanName || c.language || code;
       subs.push({ url: c.url, language: code,
         name: disp + " · MovieBox" });
     });
   }
-  try {
-    var u1 = API_BASE + "/wefeed-mobile-bff/subject-api/get-stream-captions?subjectId="
-      + subjectId + "&streamId=" + encodeURIComponent(streamId);
-    var r1 = await mbRequest("GET", u1, null);
-    pushCaps(r1.data && r1.data.data && r1.data.data.extCaptions);
-  } catch (e) { /* ignore */ }
-  try {
-    var u2 = API_BASE + "/wefeed-mobile-bff/subject-api/get-ext-captions?subjectId="
-      + subjectId + "&resourceId=" + encodeURIComponent(streamId)
-      + "&episode=" + (episode || 0);
-    var r2 = await mbRequest("GET", u2, null);
-    pushCaps(r2.data && r2.data.data && r2.data.data.extCaptions);
-  } catch (e) { /* ignore */ }
+  // v1.49.3: aoneroom connect timeouts are intermittent — one
+  // retry per endpoint instead of silently returning no subs.
+  async function tryCaps(url) {
+    for (var attempt = 0; attempt < 2; attempt++) {
+      try {
+        var r = await mbRequest("GET", url, null);
+        pushCaps(r.data && r.data.data && r.data.data.extCaptions);
+        return;
+      } catch (e) { /* retry once */ }
+    }
+  }
+  await tryCaps(API_BASE + "/wefeed-mobile-bff/subject-api/get-stream-captions?subjectId="
+    + subjectId + "&streamId=" + encodeURIComponent(streamId));
+  await tryCaps(API_BASE + "/wefeed-mobile-bff/subject-api/get-ext-captions?subjectId="
+    + subjectId + "&resourceId=" + encodeURIComponent(streamId)
+    + "&episode=" + (episode || 0));
   return subs;
 }
 

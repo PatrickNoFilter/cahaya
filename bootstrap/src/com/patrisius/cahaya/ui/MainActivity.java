@@ -149,6 +149,8 @@ public class MainActivity extends Activity {
         if (phoneMode && selected == 0) {
             startWorldwideRotation();
         }
+        // v1.49.2: throttled silent update recheck.
+        UpdateChecker.checkOnResume(this);
     }
 
     @Override
@@ -333,6 +335,8 @@ public class MainActivity extends Activity {
             versionLabel.setText("v?");
         }
         versionLabel.setTextSize(12);
+        versionLabel.setSingleLine(true);
+        versionLabel.setEllipsize(android.text.TextUtils.TruncateAt.END);
         versionLabel.setTextColor(Color.parseColor("#888888"));
         versionLabel.setPadding(dp(16), dp(8), dp(16), dp(16));
         versionLabel.setGravity(android.view.Gravity.BOTTOM);
@@ -3545,6 +3549,11 @@ public class MainActivity extends Activity {
     // ---------------- Settings ----------------
 
     private View makeSettingsScreen() {
+        // v1.49.2 redesign: one tidy column (max 640dp) with
+        // section headers; Addons/Plugins/Sign out are option
+        // rows like the rest instead of full-width buttons, and
+        // their counts ride as the row values. Manual update
+        // row lives in About; automatic checks run at startup + resume.
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
 
@@ -3552,35 +3561,21 @@ public class MainActivity extends Activity {
         h.setText("Settings");
         h.setTextSize(28);
         h.setTextColor(Color.WHITE);
-        h.setPadding(0, 0, 0, dp(12));
+        h.setPadding(0, 0, 0, dp(4));
         col.addView(h);
 
-        // v1.31.1: Addons and Plugins moved here from the sidebar
-        // (frees two rows so the logo fits again). They open as
-        // sub-screens; the sidebar keeps Settings highlighted.
-        Button addonsBtn = new Button(this);
-        addonsBtn.setFocusable(true);
-        addonsBtn.setTag("setting:addons");
-        addonsBtn.setText("🧩 Addons");
-        addonsBtn.setOnClickListener(v -> showScreen(makeAddonsScreen(), true));
-        col.addView(addonsBtn, new LinearLayout.LayoutParams(dp(280),
-                ViewGroup.LayoutParams.WRAP_CONTENT));
-        Button pluginsBtn = new Button(this);
-        pluginsBtn.setFocusable(true);
-        pluginsBtn.setTag("setting:plugins");
-        pluginsBtn.setText("🔌 Plugins");
-        pluginsBtn.setOnClickListener(v -> showScreen(makePluginsScreen(), true));
-        col.addView(pluginsBtn, new LinearLayout.LayoutParams(dp(280),
-                ViewGroup.LayoutParams.WRAP_CONTENT));
+        // Library (v1.31.1: Addons/Plugins live here, not the
+        // sidebar; they open as sub-screens).
+        addSettingHeader(col, "LIBRARY");
+        addSettingOptionRow(col, "Addons",
+                mgr.addonUrls().size() + " installed  ›",
+                v -> showScreen(makeAddonsScreen(), true));
+        addSettingOptionRow(col, "Plugins",
+                plugins.plugins().size() + " installed  ›",
+                v -> showScreen(makePluginsScreen(), true));
 
         // Google Account (v0.10.8 device-code sign-in)
-        TextView gh = new TextView(this);
-        gh.setText("Google Account");
-        gh.setTextSize(22);
-        gh.setTextColor(Color.WHITE);
-        gh.setPadding(0, dp(8), 0, dp(4));
-        col.addView(gh);
-
+        addSettingHeader(col, "GOOGLE ACCOUNT");
         TextView gStatus = new TextView(this);
         if (GoogleAccount.isSignedIn(this)) {
             String n = GoogleAccount.displayName(this);
@@ -3591,46 +3586,39 @@ public class MainActivity extends Activity {
             gStatus.setText("Not signed in.\nSign in with your Google account on your phone.");
         }
         gStatus.setTextColor(Color.GRAY);
-        gStatus.setPadding(0, 0, 0, dp(8));
+        gStatus.setTextSize(15);
+        gStatus.setPadding(dp(4), dp(6), dp(4), dp(2));
         col.addView(gStatus);
 
-        Button gBtn = new Button(this);
-        gBtn.setFocusable(true);
-        gBtn.setTag("setting:google");
+        LinearLayout gRow;
         if (GoogleAccount.isSignedIn(this)) {
-            gBtn.setText("Sign out");
-            gBtn.setOnClickListener(v -> GoogleAccount.signOut(MainActivity.this,
-                    new GoogleAccount.Callback<Void>() {
-                        @Override
-                        public void onResult(Void r) {
-                            refreshAccountLabel();
-                            Toast.makeText(MainActivity.this,
-                                    "Signed out", Toast.LENGTH_SHORT).show();
-                            selectMenu(4, false);
-                            refocusSettingRow("google");
-                        }
+            gRow = addSettingOptionRow(col, "Sign out", "",
+                    v -> GoogleAccount.signOut(MainActivity.this,
+                            new GoogleAccount.Callback<Void>() {
+                                @Override
+                                public void onResult(Void r) {
+                                    refreshAccountLabel();
+                                    Toast.makeText(MainActivity.this,
+                                            "Signed out", Toast.LENGTH_SHORT).show();
+                                    selectMenu(4, false);
+                                    refocusSettingRow("google");
+                                }
 
-                        @Override
-                        public void onError(Exception e) {
-                            refreshAccountLabel();
-                            selectMenu(4, false);
-                            refocusSettingRow("google");
-                        }
-                    }));
+                                @Override
+                                public void onError(Exception e) {
+                                    refreshAccountLabel();
+                                    selectMenu(4, false);
+                                    refocusSettingRow("google");
+                                }
+                            }));
         } else {
-            gBtn.setText("Sign in with Google");
-            gBtn.setOnClickListener(v -> showGoogleSignInDialog());
+            gRow = addSettingOptionRow(col, "Sign in with Google", "",
+                    v -> showGoogleSignInDialog());
         }
-        col.addView(gBtn, new LinearLayout.LayoutParams(dp(280),
-                ViewGroup.LayoutParams.WRAP_CONTENT));
+        gRow.setTag("setting:google");
 
         // Display (v1.11.0)
-        TextView dh = new TextView(this);
-        dh.setText("Display");
-        dh.setTextSize(22);
-        dh.setTextColor(Color.WHITE);
-        dh.setPadding(0, dp(8), 0, dp(4));
-        col.addView(dh);
+        addSettingHeader(col, "DISPLAY");
 
         // v1.17.1: the rotating banner is phone-only — the TV home has no
         // banner to rotate, so this setting doesn't belong on the box.
@@ -3703,27 +3691,36 @@ public class MainActivity extends Activity {
             });
         });
 
-        // v1.11.0 audit: Version is now read from the package (it was
-        // a hardcoded string that had to be re-edited on every bump);
-        // addon/plugin counts were already live. Player was stale —
-        // it said "System player — coming in v0.3" while the app has
-        // shipped the in-app libmpv player since v0.10.
+        // About. Version is read from the package (v1.11.0 audit).
+        addSettingHeader(col, "ABOUT");
         addSettingRow(col, "Version", appVersionLabel());
-        // v1.49.0: manual self-update check (startup check is
-        // silent unless a newer GitHub release exists).
+        // v1.49.3: manual update check, back at his word (the
+        // startup/resume checks stay silent unless newer).
         addSettingOptionRow(col, "Check for updates", "GitHub releases",
                 v -> UpdateChecker.checkManually(MainActivity.this));
-        addSettingRow(col, "Installed addons", String.valueOf(mgr.addonUrls().size()));
-        addSettingRow(col, "Installed plugins", String.valueOf(plugins.plugins().size()));
         addSettingRow(col, "Protocol", "Stremio addon protocol (manifest.json)");
         addSettingRow(col, "Player", "libmpv (in-app player)");
         // v1.17.1: the list is taller than the screen — without a
         // ScrollView the lower rows were unreachable by D-pad.
+        // v1.49.2: cap the column at 640dp so values sit near
+        // their labels instead of at the far screen edge.
+        int screenDp = Math.round(getResources().getDisplayMetrics().widthPixels
+                / getResources().getDisplayMetrics().density);
+        int colDp = Math.min(640, screenDp - 32);
         ScrollView sv = new ScrollView(this);
         sv.addView(col, new ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT));
+                dp(colDp), ViewGroup.LayoutParams.WRAP_CONTENT));
         return sv;
+    }
+
+    /** v1.49.2: small caps section header for Settings. */
+    private void addSettingHeader(LinearLayout col, String text) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextSize(13);
+        t.setTextColor(Color.parseColor("#8A8F98"));
+        t.setPadding(dp(4), dp(20), dp(4), dp(2));
+        col.addView(t);
     }
 
     /** v1.17.1: after a settings dialog rebuilds the screen, put D-pad
@@ -3748,6 +3745,9 @@ public class MainActivity extends Activity {
         row.setClickable(true);
         row.setTag("setting:" + label);
         row.setOnClickListener(onClick);
+        // v1.49.2: visible D-pad focus (rows had none).
+        row.setOnFocusChangeListener((v, hasFocus) ->
+                v.setBackgroundColor(hasFocus ? 0xFF2A2D34 : 0x00000000));
 
         TextView l = new TextView(this);
         l.setText(label);

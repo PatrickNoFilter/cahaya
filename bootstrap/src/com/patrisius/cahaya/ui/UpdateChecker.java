@@ -29,14 +29,16 @@ import java.nio.charset.StandardCharsets;
  * update in a dialog, downloads the APK with progress, and hands
  * it to the Android package installer (one confirmation tap —
  * Android does not allow silent self-install for a normal app).
- * Startup checks are silent unless an update exists; the Settings
- * row always reports its result.
+ * Checks are silent unless an update exists: at startup, and
+ * throttled on return to foreground (v1.49.2), plus a manual
+ * Settings row (v1.49.3).
  */
 public final class UpdateChecker {
 
     private static final String LATEST_URL =
             "https://api.github.com/repos/PatrickNoFilter/cahaya/releases/latest";
     private static boolean startupChecked = false;
+    private static long lastCheckAt = 0;
 
     private UpdateChecker() {}
 
@@ -45,13 +47,28 @@ public final class UpdateChecker {
     public static void checkOnStartup(final Activity activity) {
         if (startupChecked) return;
         startupChecked = true;
+        lastCheckAt = System.currentTimeMillis();
         new Handler(Looper.getMainLooper()).postDelayed(
                 () -> check(activity, false), 4000);
     }
 
-    /** Settings row: always reports (update dialog, up-to-date
-     *  toast, or error toast). */
+    /** v1.49.2: silent recheck when the app returns to the
+     *  foreground, at most once per 30 minutes — a process that
+     *  stays alive for days still surfaces the update dialog
+     *  (2026-12-21: the startup check ran before the release
+     *  existed and the dialog never appeared). The manual
+     *  Settings row complements this. */
+    public static void checkOnResume(Activity activity) {
+        long now = System.currentTimeMillis();
+        if (now - lastCheckAt < 30 * 60 * 1000L) return;
+        lastCheckAt = now;
+        check(activity, false);
+    }
+
+    /** Settings row (restored v1.49.3 at his word): always
+     *  reports — update dialog, up-to-date toast, or error. */
     public static void checkManually(Activity activity) {
+        lastCheckAt = System.currentTimeMillis();
         Toast.makeText(activity, "Checking for updates…",
                 Toast.LENGTH_SHORT).show();
         check(activity, true);
@@ -138,8 +155,8 @@ public final class UpdateChecker {
                 && !activity.getPackageManager()
                         .canRequestPackageInstalls()) {
             Toast.makeText(activity,
-                    "Allow Cahaya to install updates, then tap "
-                            + "Check for updates again",
+                    "Allow Cahaya to install updates, then reopen "
+                            + "Cahaya to continue",
                     Toast.LENGTH_LONG).show();
             try {
                 Intent i = new Intent(

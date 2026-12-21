@@ -10,8 +10,8 @@ Nuvio and CloudStream — with support for community addons and plugins.
 ## Releases
 
 One codebase, one universal APK per build (arm64-v8a + armeabi-v7a,
-TV + phone UI auto-detected). Current release: **1.49.1** (build
-175) — the same build runs on the phone and on the TV box.
+TV + phone UI auto-detected). Current release: **1.49.3** (build
+177) — the same build runs on the phone and on the TV box.
 
 Install: phone — download the APK and tap it (My Files → Internal
 storage → Download). Box — sideload with
@@ -20,10 +20,27 @@ incremental install reports Success without installing a ~111 MB
 APK). The APK is ~111 MB because it bundles the libmpv player, the
 in-app torrent engine and a bundled Python + yt-dlp for YouTube
 live channels. No Play Store release yet; the APK is attached to
-the GitHub Release (v1.49.1).
+the GitHub Release (v1.49.3).
 
 ### Changelog
 
+- **1.49.3** — MovieBox subtitles hardened + manual update row
+  back. Audit found the phone provider's streams could silently
+  carry zero subtitles: play-info is notice-only now, so caption
+  ids come from the TV play-info fallback, and one aoneroom
+  connect timeout there stripped every subtitle. That fallback
+  and both caption endpoints now retry once; duplicate languages
+  from the two endpoints are deduped (26 → 13). Settings About
+  regains "Check for updates" alongside the automatic checks.
+- **1.49.2** — Settings redesign + update recheck. Settings is
+  one tidy column (max 640dp) with section headers (Library /
+  Google Account / Display / About); Addons, Plugins, and Sign
+  out are option rows with counts instead of full-width buttons;
+  D-pad focus is visible on rows; the sidebar version label no
+  longer wraps. The manual "Check for updates" row is gone —
+  instead Cahaya rechecks silently when it returns to the
+  foreground (at most once per 30 minutes), so a long-lived
+  process still surfaces the update dialog.
 - **1.49.1** — Browse crash, speed, and dub ordering. (1) Force
   close fixed: Search → Browse → leave → Search → Browse again
   re-added the cached Browse view while it was still parented

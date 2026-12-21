@@ -539,31 +539,39 @@ function collectStreams(playData) {
 //    name + MovieBox.
 async function fetchSubtitles(subjectId, streamId, langLabel, episode) {
   var subs = [];
-  var seen = {};
+  var seenUrl = {};
+  var seenLang = {};
   function pushCaps(caps) {
     if (!Array.isArray(caps)) return;
     caps.forEach(function (c) {
-      if (!c.url || seen[c.url]) return;
-      seen[c.url] = true;
+      if (!c.url || seenUrl[c.url]) return;
       var code = c.lan || c.language || "en";
+      // v1.49.3: both endpoints return the same languages with
+      // different signed URLs — keep one entry per language.
+      if (seenLang[code]) return;
+      seenUrl[c.url] = true;
+      seenLang[code] = true;
       var disp = c.lanName || c.language || code;
       subs.push({ url: c.url, language: code,
         name: disp + " · MovieBox" });
     });
   }
-  try {
-    var u1 = API_BASE + "/wefeed-mobile-bff/subject-api/get-stream-captions?subjectId="
-      + subjectId + "&streamId=" + encodeURIComponent(streamId);
-    var r1 = await mbRequest("GET", u1, null);
-    pushCaps(r1.data && r1.data.data && r1.data.data.extCaptions);
-  } catch (e) { /* ignore */ }
-  try {
-    var u2 = API_BASE + "/wefeed-mobile-bff/subject-api/get-ext-captions?subjectId="
-      + subjectId + "&resourceId=" + encodeURIComponent(streamId)
-      + "&episode=" + (episode || 0);
-    var r2 = await mbRequest("GET", u2, null);
-    pushCaps(r2.data && r2.data.data && r2.data.data.extCaptions);
-  } catch (e) { /* ignore */ }
+  // v1.49.3: aoneroom connect timeouts are intermittent — one
+  // retry per endpoint instead of silently returning no subs.
+  async function tryCaps(url) {
+    for (var attempt = 0; attempt < 2; attempt++) {
+      try {
+        var r = await mbRequest("GET", url, null);
+        pushCaps(r.data && r.data.data && r.data.data.extCaptions);
+        return;
+      } catch (e) { /* retry once */ }
+    }
+  }
+  await tryCaps(API_BASE + "/wefeed-mobile-bff/subject-api/get-stream-captions?subjectId="
+    + subjectId + "&streamId=" + encodeURIComponent(streamId));
+  await tryCaps(API_BASE + "/wefeed-mobile-bff/subject-api/get-ext-captions?subjectId="
+    + subjectId + "&resourceId=" + encodeURIComponent(streamId)
+    + "&episode=" + (episode || 0));
   return subs;
 }
 
@@ -675,16 +683,21 @@ async function getStreamLinks(subjectId, season, episode, mediaTitle, mediaType)
       // captions are per-title, so its resourceId fetches the same
       // captions. Use it as the fallback id.
       if (!dubStreamId) {
-        try {
-          var tvParams = "subjectId=" + item.id + "&se=" + season + "&ep=" + episode
-            + "&streamSignType=1&supportCodecs%5Bhevc%5D=1&supportCodecs%5Bh264%5D=1";
-          var tvRes = await mbRequest("GET", TV_BASE + "/wefeed-tv-bff/subject/play-info/v2?" + tvParams, null, playbackHeaders);
-          var tvData = tvRes.data && tvRes.data.data;
-          var tvResources = tvData && Array.isArray(tvData.resources) ? tvData.resources : [];
-          for (var ti = 0; ti < tvResources.length; ti++) {
-            if (tvResources[ti].resourceId) { dubStreamId = String(tvResources[ti].resourceId); break; }
-          }
-        } catch (eTv) { /* fall through with no captions */ }
+        // v1.49.3: retry once — a single aoneroom connect
+        // timeout here silently stripped every subtitle from
+        // the phone provider's streams (2026-12-21 audit).
+        for (var tvAttempt = 0; tvAttempt < 2 && !dubStreamId; tvAttempt++) {
+          try {
+            var tvParams = "subjectId=" + item.id + "&se=" + season + "&ep=" + episode
+              + "&streamSignType=1&supportCodecs%5Bhevc%5D=1&supportCodecs%5Bh264%5D=1";
+            var tvRes = await mbRequest("GET", TV_BASE + "/wefeed-tv-bff/subject/play-info/v2?" + tvParams, null, playbackHeaders);
+            var tvData = tvRes.data && tvRes.data.data;
+            var tvResources = tvData && Array.isArray(tvData.resources) ? tvData.resources : [];
+            for (var ti = 0; ti < tvResources.length; ti++) {
+              if (tvResources[ti].resourceId) { dubStreamId = String(tvResources[ti].resourceId); break; }
+            }
+          } catch (eTv) { /* retry once, then no captions */ }
+        }
       }
       if (dubStreamId) dubSubs = await fetchSubtitles(item.id, dubStreamId, item.lang, episode);
       var hasValid = false;
