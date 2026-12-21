@@ -10,8 +10,8 @@ Nuvio and CloudStream — with support for community addons and plugins.
 ## Releases
 
 One codebase, one universal APK per build (arm64-v8a + armeabi-v7a,
-TV + phone UI auto-detected). Current release: **1.48.4** (build
-173) — the same build runs on the phone and on the TV box.
+TV + phone UI auto-detected). Current release: **1.49.0** (build
+174) — the same build runs on the phone and on the TV box.
 
 Install: phone — download the APK and tap it (My Files → Internal
 storage → Download). Box — sideload with
@@ -20,10 +20,24 @@ incremental install reports Success without installing a ~111 MB
 APK). The APK is ~111 MB because it bundles the libmpv player, the
 in-app torrent engine and a bundled Python + yt-dlp for YouTube
 live channels. No Play Store release yet; the APK is attached to
-the GitHub Release (v1.48.4).
+the GitHub Release (v1.49.0).
 
 ### Changelog
 
+- **1.49.0** — Self-update + MovieBox HD restored. (1)
+  **Self-update**: Cahaya checks GitHub Releases at startup
+  (silent unless a newer version exists) and from Settings →
+  Check for updates; an update dialog shows the release notes,
+  downloads the APK with progress, and hands it to the Android
+  installer for one confirmation tap. (2) **MovieBox**: the H5
+  backend moved domains (movie-box.co → moviebox01.com) in
+  December — the old domain's play endpoint answers
+  PLAY_V2_REQUIRED, which had silently killed the phone
+  provider's HD streams (TV route capped at true 360–540p).
+  Pointing H5_BASE at the new domain restores true 1080p/2160p
+  MP4s. The presented client identity is bumped to the current
+  official build (4.0.05.1217.02), and title search retries
+  once on connect timeouts.
 - **1.48.4** — Three fixes for MovieBox-sourced titles. (1)
   Playing History resume found no links for titles first played
   from MovieBox Browse/Trending: their synthetic ids

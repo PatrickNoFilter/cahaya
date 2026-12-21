@@ -9,7 +9,7 @@
  *
  * Flow: anonymous token (x-user header) -> search by title -> fuzzy
  * match (title + year) -> play-info (+ resourceDetectors fallback) ->
- * H5 web API (movie-box.co detail/play, v1.25.0) for MP4 incl. 1080p.
+ * H5 web API (moviebox01.com detail/play, v1.25.0) for MP4 incl. 1080p.
  * The H5 route bypasses the app-API play-info notice entirely.
  *
  * getStreams(tmdbId, type, season, episode, title, year)
@@ -185,9 +185,9 @@ var TV_BASE = "https://tv.aoneroom.com";   // v1.34.3: caption fallback (see bel
 var PLAYER_BASE = "https://moviebox.ph";
 var TOKEN_URL = "https://apig.inmoviebox.com/wefeed-mobile-bff/tab/ranking-list?tabId=0&categoryType=4516404531735022304&page=1&perPage=1";
 var PLAYER_UA = "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Mobile Safari/537.36";
-// v1.25.0: H5 web backend (movie-box.co) — the CloudStream CNCVerse
+// v1.25.0: H5 web backend (moviebox01.com; was movie-box.co until Dec 2026) — the CloudStream CNCVerse
 // plugin's route to real streams incl. 1080p MP4. No token, no signing.
-var H5_BASE = "https://movie-box.co";
+var H5_BASE = "https://moviebox01.com";
 var H5_DESKTOP_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Safari/537.36";
 // v1.26.0: home rows (ranking lists) — the rows CloudStream shows for
 // the MovieBox provider. Note (verified live 2026-11-07): the
@@ -265,7 +265,7 @@ function xTrSignature(method, accept, contentType, url, body, ts) {
 function clientInfo() {
   return JSON.stringify({
     package_name: "com.community.oneroom",
-    version_name: "4.0.04.1127.03",
+    version_name: "4.0.05.1217.02",
     version_code: 50020139,
     os: "android", os_version: "14",
     device_id: DEVICE_ID,
@@ -467,7 +467,7 @@ function audioLabel(stream, fallback) {
   return lang + " Audio";
 }
 
-// H5 (movie-box.co) helpers — v1.25.0.
+// H5 (moviebox01.com) helpers — v1.25.0.
 function h5Slug(detailUrl) {
   try {
     var parts = new URL(detailUrl).pathname.split("/").filter(function (s) { return s; });
@@ -749,8 +749,8 @@ async function getStreamLinks(subjectId, season, episode, mediaTitle, mediaType)
           });
         });
       }
-      // v1.25.0: H5 web-backend streams (movie-box.co), additive per dub.
-      // The H5 file CDN (bcdnxw) REQUIRES the movie-box.co Referer +
+      // v1.25.0: H5 web-backend streams (moviebox01.com), additive per dub.
+      // The H5 file CDN (bcdnxw) REQUIRES the moviebox01.com Referer +
       // Origin — fileHeaders (Origin moviebox.ph, no Referer) gets HTTP
       // 429 there (verified live 2026-11-07) — so H5 links carry their
       // own headers. DASH is NOT emitted: the manifest answered 403
@@ -1027,7 +1027,15 @@ async function getStreams(tmdbId, mediaType, seasonNum, episodeNum, title, year)
     var episode = type === "tv" ? (episodeNum || 1) : 0;
     if (!title) { console.log("[MovieBox] no title, skipping"); return []; }
     console.log("[MovieBox] searching: " + title + " (" + year + ")");
-    var subjects = await searchMovieBox(title);
+    var subjects;
+    try {
+      subjects = await searchMovieBox(title);
+    } catch (eSearch) {
+      // v1.49.0: intermittent connect timeouts to aoneroom zeroed
+      // the provider (verified live 2026-12-21) — retry once.
+      console.log("[MovieBox] search failed, retrying: " + eSearch.message);
+      subjects = await searchMovieBox(title);
+    }
     var best = findBestMatch(subjects, title, year, type);
     if (!best) {
       console.log("[MovieBox] no match for: " + title);

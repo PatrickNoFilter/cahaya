@@ -10,6 +10,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- v1.49.0: self-update — hand the downloaded APK to the
+         package installer. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <uses-feature
         android:name="android.software.leanback"
@@ -67,5 +70,12 @@
             android:process=":music"
             android:foregroundServiceType="mediaPlayback"
             android:exported="false" />
+        <!-- v1.49.0: serves the downloaded update APK to the
+             package installer. -->
+        <provider
+            android:name=".ui.UpdateFileProvider"
+            android:authorities="com.patrisius.cahaya.updatefiles"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

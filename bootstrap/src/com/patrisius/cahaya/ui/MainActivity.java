@@ -432,6 +432,9 @@ public class MainActivity extends Activity {
                 }
             }
         });
+        // v1.49.0: self-update — silent unless a newer GitHub
+        // release exists (delayed inside so Home loads first).
+        UpdateChecker.checkOnStartup(this);
     }
 
     private void paintMenuItem(int idx, boolean focused) {
@@ -3694,6 +3697,10 @@ public class MainActivity extends Activity {
         // it said "System player — coming in v0.3" while the app has
         // shipped the in-app libmpv player since v0.10.
         addSettingRow(col, "Version", appVersionLabel());
+        // v1.49.0: manual self-update check (startup check is
+        // silent unless a newer GitHub release exists).
+        addSettingOptionRow(col, "Check for updates", "GitHub releases",
+                v -> UpdateChecker.checkManually(MainActivity.this));
         addSettingRow(col, "Installed addons", String.valueOf(mgr.addonUrls().size()));
         addSettingRow(col, "Installed plugins", String.valueOf(plugins.plugins().size()));
         addSettingRow(col, "Protocol", "Stremio addon protocol (manifest.json)");
