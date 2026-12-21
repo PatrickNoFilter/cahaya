@@ -199,7 +199,11 @@ var TOKEN_URL = "https://apig.inmoviebox.com/wefeed-mobile-bff/tab/ranking-list?
 var PLAYER_UA = "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Mobile Safari/537.36";
 // Signing key the app embeds (base64 of the UTF-8 key string).
 var SECRET_KEY = atob(atob("NzZpUmwwN3MweFNOOWpxbUVXQXQ3OUVCSlp1bElRSXNWNjRGWnIyTw=="));
-var DEVICE_ID = "";
+// v1.49.1: stable device id — a random one per run made the
+// backend "ForYou" ranking re-roll every load (sometimes a
+// wall of Indonesian dubs, sometimes originals). A real
+// install keeps one id; so does Cahaya now.
+var DEVICE_ID = "46143201f00013850bdafce2b253f0dd";
 var BRAND = "Skyworth";
 var MODEL = "B866F";
 var bearerToken = null;

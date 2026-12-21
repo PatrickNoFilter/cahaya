@@ -94,15 +94,52 @@ public class DetailsActivity extends Activity {
         if (mbMeta != null) {
             try {
                 org.json.JSONObject o = new org.json.JSONObject(mbMeta);
+                final String mbName = o.optString("name", "");
+                final String mbPoster = o.optString("poster", "");
+                final String mbDesc = o.optString("desc", "");
+                final String mbYear = o.optString("year", "");
+                final String mbGenres = o.optString("genres", "");
+                final String mbRating = o.optString("rating", "");
+                final int mbEpisodes = o.optInt("episodes", 0);
                 details = MetaDetails.fromMovieBox(itemId, itemType,
-                        o.optString("name", ""),
-                        o.optString("poster", ""),
-                        o.optString("desc", ""),
-                        o.optString("year", ""),
-                        o.optString("genres", ""),
-                        o.optString("rating", ""),
-                        o.optInt("episodes", 0));
+                        mbName, mbPoster, mbDesc, mbYear, mbGenres,
+                        mbRating, mbEpisodes);
                 buildUi(details);
+                // v1.49.1: Browse no longer prefetches episode
+                // counts (it made every chip tap crawl). Fetch the
+                // count now, on open, and rebuild with episodes.
+                if (mbEpisodes == 0 && "series".equals(itemType)
+                        && itemId != null
+                        && (itemId.startsWith("browse_moviebox_")
+                            || itemId.startsWith("trending_moviebox_"))) {
+                    String sid = itemId.substring(itemId.lastIndexOf('_') + 1);
+                    new JsScraperRunner(this,
+                            JsScraperRunner.PROVIDER_MOVIEBOX)
+                            .runSubjectDetail(sid,
+                                    new JsScraperRunner.HomeRowsCallback() {
+                                @Override
+                                public void onResult(String json) {
+                                    try {
+                                        org.json.JSONObject d =
+                                                new org.json.JSONObject(json);
+                                        int eps = d.optInt("episodes", 0);
+                                        if (eps > 0 && !isFinishing()
+                                                && !isDestroyed()) {
+                                            details = MetaDetails.fromMovieBox(
+                                                    itemId, itemType, mbName,
+                                                    mbPoster, mbDesc, mbYear,
+                                                    mbGenres, mbRating, eps);
+                                            buildUi(details);
+                                        }
+                                    } catch (Exception ignored) {
+                                    }
+                                }
+
+                                @Override
+                                public void onError(String message) {
+                                }
+                            });
+                }
                 return;
             } catch (Exception ignored) {
                 // fall through to the /meta fetch

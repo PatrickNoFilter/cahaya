@@ -10,8 +10,8 @@ Nuvio and CloudStream — with support for community addons and plugins.
 ## Releases
 
 One codebase, one universal APK per build (arm64-v8a + armeabi-v7a,
-TV + phone UI auto-detected). Current release: **1.49.0** (build
-174) — the same build runs on the phone and on the TV box.
+TV + phone UI auto-detected). Current release: **1.49.1** (build
+175) — the same build runs on the phone and on the TV box.
 
 Install: phone — download the APK and tap it (My Files → Internal
 storage → Download). Box — sideload with
@@ -20,10 +20,22 @@ incremental install reports Success without installing a ~111 MB
 APK). The APK is ~111 MB because it bundles the libmpv player, the
 in-app torrent engine and a bundled Python + yt-dlp for YouTube
 live channels. No Play Store release yet; the APK is attached to
-the GitHub Release (v1.49.0).
+the GitHub Release (v1.49.1).
 
 ### Changelog
 
+- **1.49.1** — Browse crash, speed, and dub ordering. (1) Force
+  close fixed: Search → Browse → leave → Search → Browse again
+  re-added the cached Browse view while it was still parented
+  to the previous screen. (2) Browse loads are one request now
+  (episode counts fetch when a title's Details opens, not for
+  every poster) and loaded filter pages are cached for the
+  session, so re-tapping chips is instant. (3) Originals before
+  dubs: dub variants ("Title [Indonesian]") are dropped when
+  the original is on the page and always sort after originals,
+  in Browse and the Home Trending row; the provider also
+  presents a stable device id so the backend's Trending ranking
+  stops re-rolling (sometimes a wall of dubs) on every load.
 - **1.49.0** — Self-update + MovieBox HD restored. (1)
   **Self-update**: Cahaya checks GitHub Releases at startup
   (silent unless a newer version exists) and from Settings →

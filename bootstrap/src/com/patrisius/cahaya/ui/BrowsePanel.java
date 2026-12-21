@@ -80,6 +80,10 @@ public class BrowsePanel {
     private boolean hasMore = true;
     private int decadeRetries = 0;
     private boolean alive = true;
+    // v1.49.1: session cache of page JSON by filter key, so
+    // re-tapping chips already loaded is instant.
+    private final java.util.Map<String, String> pageCache =
+            new java.util.HashMap<>();
 
     private final List<CatalogItem> items = new ArrayList<>();
     private GridView grid;
@@ -245,52 +249,21 @@ public class BrowsePanel {
         String apiYear = isDecade(yearSel) ? "" : yearSel;
         int pp = isDecade(yearSel) ? 40 : 20;
         final String decadeSel = yearSel;
+        final String cacheKey = channelId + "|" + country + "|" + apiYear
+                + "|" + genre + "|" + sortApi + "|" + page + "|" + pp;
+        String cached = pageCache.get(cacheKey);
+        if (cached != null) {
+            applyPage(cached, gen, decadeSel, pp);
+            return;
+        }
         new JsScraperRunner(activity, JsScraperRunner.PROVIDER_MOVIEBOX)
                 .runFilteredList(channelId, country, apiYear, genre, sortApi, page, pp,
                         new JsScraperRunner.HomeRowsCallback() {
                             @Override
                             public void onResult(String json) {
                                 if (!alive || gen != loadGen) return;
-                                loading = false;
-                                int added = 0;
-                                try {
-                                    JSONArray arr = new JSONArray(json);
-                                    int rawCount = arr.length();
-                                    for (int k = 0; k < arr.length(); k++) {
-                                        JSONObject it = arr.optJSONObject(k);
-                                        if (it == null) continue;
-                                        String title = it.optString("title", "");
-                                        if (title.isEmpty()) continue;
-                                        int yr = it.optInt("year", 0);
-                                        if (isDecade(decadeSel) && !matchDecade(yr, decadeSel)) continue;
-                                        String sid = it.optString("subjectId", "");
-                                        String tp = it.optString("type", "series");
-                                        String poster = it.optString("poster", "");
-                                        String desc = it.optString("desc", "");
-                                        String g = it.optString("genre", "");
-                                        String rating = it.optString("rating", "");
-                                        int eps = it.optInt("episodes", 0);
-                                        items.add(new CatalogItem("browse_moviebox_" + sid, tp, title, poster,
-                                                desc.isEmpty() ? null : desc,
-                                                g.isEmpty() ? null : g,
-                                                rating.isEmpty() ? null : rating,
-                                                yr, eps));
-                                        added++;
-                                    }
-                                    hasMore = rawCount >= pp;
-                                    page++;
-                                } catch (Exception e) {
-                                    statusView.setText("Couldn't parse results");
-                                    return;
-                                }
-                                adapter.notifyDataSetChanged();
-                                statusView.setText(items.isEmpty() ? "No results" : items.size() + " results");
-                                // A decade filter can empty a whole batch —
-                                // pull the next page instead of showing nothing.
-                                if (isDecade(decadeSel) && added == 0 && hasMore && decadeRetries < 3) {
-                                    decadeRetries++;
-                                    loadPage();
-                                }
+                                pageCache.put(cacheKey, json);
+                                applyPage(json, gen, decadeSel, pp);
                             }
 
                             @Override
@@ -300,6 +273,50 @@ public class BrowsePanel {
                                 statusView.setText("Couldn't load: " + message);
                             }
                         });
+    }
+
+    private void applyPage(String json, int gen, String decadeSel, int pp) {
+        if (!alive || gen != loadGen) return;
+        loading = false;
+        int added = 0;
+        try {
+            JSONArray arr = new JSONArray(json);
+            int rawCount = arr.length();
+            for (int k = 0; k < arr.length(); k++) {
+                JSONObject it = arr.optJSONObject(k);
+                if (it == null) continue;
+                String title = it.optString("title", "");
+                if (title.isEmpty()) continue;
+                int yr = it.optInt("year", 0);
+                if (isDecade(decadeSel) && !matchDecade(yr, decadeSel)) continue;
+                String sid = it.optString("subjectId", "");
+                String tp = it.optString("type", "series");
+                String poster = it.optString("poster", "");
+                String desc = it.optString("desc", "");
+                String g = it.optString("genre", "");
+                String rating = it.optString("rating", "");
+                int eps = it.optInt("episodes", 0);
+                items.add(new CatalogItem("browse_moviebox_" + sid, tp, title, poster,
+                        desc.isEmpty() ? null : desc,
+                        g.isEmpty() ? null : g,
+                        rating.isEmpty() ? null : rating,
+                        yr, eps));
+                added++;
+            }
+            hasMore = rawCount >= pp;
+            page++;
+        } catch (Exception e) {
+            statusView.setText("Couldn't parse results");
+            return;
+        }
+        adapter.notifyDataSetChanged();
+        statusView.setText(items.isEmpty() ? "No results" : items.size() + " results");
+        // A decade filter can empty a whole batch —
+        // pull the next page instead of showing nothing.
+        if (isDecade(decadeSel) && added == 0 && hasMore && decadeRetries < 3) {
+            decadeRetries++;
+            loadPage();
+        }
     }
 
     private void openDetails(CatalogItem item) {

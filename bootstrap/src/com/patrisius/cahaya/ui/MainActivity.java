@@ -2917,6 +2917,20 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {}
     }
 
+    /** v1.49.1: swap the Search/Browse sub-tab content. The
+     *  Browse panel is cached across screens, so its view can
+     *  still be parented to a previous screen's container —
+     *  adding it then throws "child already has a parent"
+     *  (force close 2026-12-21). Detach first. */
+    private void swapSubContent(android.widget.FrameLayout subContent,
+                                View child) {
+        if (child.getParent() instanceof ViewGroup) {
+            ((ViewGroup) child.getParent()).removeView(child);
+        }
+        subContent.removeAllViews();
+        subContent.addView(child);
+    }
+
     private View makeSearchScreen() {
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
@@ -2958,8 +2972,7 @@ public class MainActivity extends Activity {
             tabBrowse.setTag(Boolean.FALSE);
             paintSubTab(tabSearch, true, tabSearch.isFocused());
             paintSubTab(tabBrowse, false, tabBrowse.isFocused());
-            subContent.removeAllViews();
-            subContent.addView(searchView);
+            swapSubContent(subContent, searchView);
         });
         tabBrowse.setOnClickListener(v -> {
             tabSearch.setTag(Boolean.FALSE);
@@ -2967,8 +2980,7 @@ public class MainActivity extends Activity {
             paintSubTab(tabSearch, false, tabSearch.isFocused());
             paintSubTab(tabBrowse, true, tabBrowse.isFocused());
             if (browsePanel == null) browsePanel = new BrowsePanel(MainActivity.this);
-            subContent.removeAllViews();
-            subContent.addView(browsePanel.getView());
+            swapSubContent(subContent, browsePanel.getView());
         });
         tabSearch.setTag(Boolean.TRUE);
         tabBrowse.setTag(Boolean.FALSE);

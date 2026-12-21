@@ -208,7 +208,11 @@ var HOME_SECTIONS = [
 // wants the rows back.
 // Signing key the app embeds (base64 of the UTF-8 key string).
 var SECRET_KEY = atob(atob("NzZpUmwwN3MweFNOOWpxbUVXQXQ3OUVCSlp1bElRSXNWNjRGWnIyTw=="));
-var DEVICE_ID = "";
+// v1.49.1: stable device id — a random one per run made the
+// backend "ForYou" ranking re-roll every load (sometimes a
+// wall of Indonesian dubs, sometimes originals). A real
+// install keeps one id; so does Cahaya now.
+var DEVICE_ID = "46143201f00013850bdafce2b253f0dd";
 var BRAND = "samsung";
 var MODEL = "SM-S918B";
 var bearerToken = null;
@@ -877,7 +881,8 @@ async function getHomeRows() {
           type: s.subjectType === 1 ? "movie" : "series"
         });
       });
-      if (items.length) rows.push({ name: HOME_SECTIONS[i][0], items: items });
+      // v1.49.1: originals before dubs (see preferOriginals).
+      if (items.length) rows.push({ name: HOME_SECTIONS[i][0], items: preferOriginals(items) });
     } catch (e) {
       console.log("[MovieBox home] section failed: " + HOME_SECTIONS[i][0] + " " + e.message);
     }
@@ -932,6 +937,29 @@ async function getHomeRows() {
 // "Rating" = Top Rated. Items already carry desc/genre/rating, so no
 // detail round-trip — except series, which need the episode count from
 // /subject-api/get (the list items have resourceDetectors: null).
+// v1.49.1: the backend lists each dub as its own subject
+// ("Title [Indonesian]") and its Trending sort ranks dubs above
+// the original for this region. Drop a dub when the same title
+// exists as original on the page; originals always sort first.
+function baseTitle(t) {
+  return String(t || "").replace(/\s*\[[^\]]*\]\s*$/, "").trim().toLowerCase();
+}
+function isDubTitle(t) {
+  var s = String(t || "");
+  return /\[[^\]]+\]\s*$/.test(s) && !/\[original\]\s*$/i.test(s);
+}
+function preferOriginals(items) {
+  var originals = {};
+  items.forEach(function (it) {
+    if (!isDubTitle(it.title)) originals[baseTitle(it.title)] = true;
+  });
+  var kept = items.filter(function (it) {
+    return !(isDubTitle(it.title) && originals[baseTitle(it.title)]);
+  });
+  return kept.filter(function (it) { return !isDubTitle(it.title); })
+    .concat(kept.filter(function (it) { return isDubTitle(it.title); }));
+}
+
 async function getFilteredList(channelId, country, year, genre, sort, page, perPage) {
   try {
     var body = JSON.stringify({
@@ -959,32 +987,11 @@ async function getFilteredList(channelId, country, year, genre, sort, page, perP
         episodes: 0
       });
     });
-    // v1.47.0: series need an episode count or Details has no
-    // episodes to play (its Play button reads videos[0]). Fetch it
-    // per series item, in parallel, like getHomeRows does.
-    var seriesIds = [];
-    out.forEach(function (it) {
-      if (it.type === "series" && it.subjectId) seriesIds.push(it.subjectId);
-    });
-    if (seriesIds.length) {
-      var byId = {};
-      await Promise.all(seriesIds.map(async function (sid) {
-        try {
-          var dr = await mbRequest("GET", API_BASE + "/wefeed-mobile-bff/subject-api/get?subjectId=" + sid, null);
-          var d = dr.data && dr.data.data;
-          if (!d) return;
-          var eps = 0;
-          if (d.resourceDetectors && d.resourceDetectors[0] && d.resourceDetectors[0].totalEpisode) {
-            eps = parseInt(d.resourceDetectors[0].totalEpisode, 10) || 0;
-          }
-          byId[sid] = eps;
-        } catch (e) { /* leave episodes 0 */ }
-      }));
-      out.forEach(function (it) {
-        if (byId[it.subjectId]) it.episodes = byId[it.subjectId];
-      });
-    }
-    return out;
+    // v1.49.1: no per-item detail fetches here — up to 20
+    // parallel subject/get calls (episode counts) made every
+    // chip tap crawl. Details fetches the episode count on open
+    // (runSubjectDetail) when episodes is 0.
+    return preferOriginals(out);
   } catch (e) {
     console.log("[MovieBox] filtered list error: " + (e && e.message ? e.message : e));
     return [];
