@@ -15,7 +15,7 @@
  * Signing: same x-tr-signature scheme (HMAC-MD5, same secret bytes,
  * same canonical format as the phone provider — URLSearchParams query,
  * json headers, bodyLen="" for GET). TV client identity
- * (com.community.mbox.tv 1.1.10.0901.03 / 50040016) for all calls,
+ * (com.community.mbox.tv 1.2.4.1214.03 / 50040023) for all calls,
  * including the token fetch (verified: the token endpoint accepts it).
  * Token + search still use the phone endpoints (same subjectIds work
  * on both backends — verified for Inception and Doctor X).
@@ -260,8 +260,8 @@ function xTrSignature(method, accept, contentType, url, body, ts) {
 function clientInfo() {
   return JSON.stringify({
     package_name: "com.community.mbox.tv",
-    version_name: "1.1.10.0901.03",
-    version_code: 50040016,
+    version_name: "1.2.4.1214.03",
+    version_code: 50040023,
     os: "android", os_version: "11",
     device_id: DEVICE_ID,
     install_store: "official",
@@ -294,7 +294,7 @@ async function getToken() {
       "Content-Type": "application/json",
       "x-client-token": xClientToken(ts),
       "x-tr-signature": xTrSignature("GET", accept, "application/json", TOKEN_URL, null, ts),
-      "User-Agent": "com.community.mbox.tv/50040016 (Linux; U; Android 11; en_ID; B866F; Build/RD2A.211001.002; Cronet/145.0.7582.0)",
+      "User-Agent": "com.community.mbox.tv/50040023 (Linux; U; Android 11; en_ID; B866F; Build/RD2A.211001.002; Cronet/145.0.7582.0)",
       "x-client-info": clientInfo(),
       "x-client-status": "0"
     }
@@ -326,7 +326,7 @@ async function mbRequest(method, url, body, extraHeaders, isTokenFetch) {
       "Content-Type": contentType,
       "x-client-token": xClientToken(ts),
       "x-tr-signature": xTrSignature(method, accept, contentType, url, body, ts),
-      "User-Agent": "com.community.mbox.tv/50040016 (Linux; U; Android 11; en_ID; B866F; Build/RD2A.211001.002; Cronet/145.0.7582.0)",
+      "User-Agent": "com.community.mbox.tv/50040023 (Linux; U; Android 11; en_ID; B866F; Build/RD2A.211001.002; Cronet/145.0.7582.0)",
       "x-client-info": clientInfo(),
       "x-client-status": "0"
     };
@@ -567,7 +567,7 @@ async function getStreamLinks(subjectId, season, episode, mediaTitle, mediaType)
   // app UA (same one the API calls already use) instead of the Chrome
   // UA — so the CDN sees traffic identical to the real app. Verified
   // live 2026-11-13: official TV-app UA -> 200 on bcdnt.
-  var fileHeaders = { "Origin": PLAYER_BASE, "User-Agent": "com.community.mbox.tv/50040016 (Linux; U; Android 11; en_ID; B866F; Build/RD2A.211001.002; Cronet/145.0.7582.0)" };
+  var fileHeaders = { "Origin": PLAYER_BASE, "User-Agent": "com.community.mbox.tv/50040023 (Linux; U; Android 11; en_ID; B866F; Build/RD2A.211001.002; Cronet/145.0.7582.0)" };
   var allStreams = [];
   for (var i = 0; i < subjectIds.length; i++) {
     var item = subjectIds[i];

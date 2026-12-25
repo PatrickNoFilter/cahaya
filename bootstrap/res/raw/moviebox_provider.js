@@ -269,8 +269,8 @@ function xTrSignature(method, accept, contentType, url, body, ts) {
 function clientInfo() {
   return JSON.stringify({
     package_name: "com.community.oneroom",
-    version_name: "4.0.05.1217.02",
-    version_code: 50020139,
+    version_name: "4.0.05.1217.03",
+    version_code: 50020142,
     os: "android", os_version: "14",
     device_id: DEVICE_ID,
     install_store: "official",
@@ -303,7 +303,7 @@ async function getToken() {
       "Content-Type": "application/json",
       "x-client-token": xClientToken(ts),
       "x-tr-signature": xTrSignature("GET", accept, "application/json", TOKEN_URL, null, ts),
-      "User-Agent": "com.community.oneroom/50020139 (Linux; U; Android 14; en_IN; SM-S918B; Build/UD1A.230803.041; Cronet/145.0.7582.0)",
+      "User-Agent": "com.community.oneroom/50020142 (Linux; U; Android 14; en_IN; SM-S918B; Build/UD1A.230803.041; Cronet/145.0.7582.0)",
       "x-client-info": clientInfo(),
       "x-client-status": "0"
     }
@@ -335,7 +335,7 @@ async function mbRequest(method, url, body, extraHeaders, isTokenFetch) {
       "Content-Type": contentType,
       "x-client-token": xClientToken(ts),
       "x-tr-signature": xTrSignature(method, accept, contentType, url, body, ts),
-      "User-Agent": "com.community.oneroom/50020139 (Linux; U; Android 14; en_IN; SM-S918B; Build/UD1A.230803.041; Cronet/145.0.7582.0)",
+      "User-Agent": "com.community.oneroom/50020142 (Linux; U; Android 14; en_IN; SM-S918B; Build/UD1A.230803.041; Cronet/145.0.7582.0)",
       "x-client-info": clientInfo(),
       "x-client-status": "0"
     };
@@ -575,10 +575,28 @@ async function fetchSubtitles(subjectId, streamId, langLabel, episode) {
   return subs;
 }
 
+// v1.50.0-diag: a stream-shaped row the picker can show when the phone
+// provider finishes with nothing to show, so "finished empty" is visible
+// instead of an empty MovieBox column (which looks identical to "still
+// running" until the provider resolves). url = the notice clip: harmless
+// to play, and it IS what the backend currently serves.
+function diagRow(title) {
+  return [{
+    name: "MovieBox", title: title,
+    url: "https://macdn.aoneroom.com/other/2026/10/10/80da52722ee7de7a4303290af6783424.mp4",
+    quality: "Info",
+    headers: { "Origin": PLAYER_BASE, "User-Agent": "com.community.oneroom/50020142 (Linux; U; Android 14; en_IN; SM-S918B; Build/UD1A.230803.041; Cronet/145.0.7582.0)" },
+    subtitles: [], provider: "moviebox"
+  }];
+}
+
 async function getStreamLinks(subjectId, season, episode, mediaTitle, mediaType) {
   var detailUrl = API_BASE + "/wefeed-mobile-bff/subject-api/get?subjectId=" + subjectId;
   var detailRes = await mbRequest("GET", detailUrl, null);
-  if (!detailRes.data || !detailRes.data.data) return [];
+  // v1.50.0-diag: detail failure gets its own row instead of silence.
+  if (!detailRes.data || !detailRes.data.data) {
+    return diagRow("MovieBox: detail fetch failed (HTTP " + (detailRes.status || "?") + ")");
+  }
   var subjectData = detailRes.data.data;
   var detailPath = subjectData.detailPath || subjectData.detail_path
     || subjectData.path || subjectData.slug || "";
@@ -613,8 +631,10 @@ async function getStreamLinks(subjectId, season, episode, mediaTitle, mediaType)
   // the app's own UA — so the CDN sees traffic identical to the real
   // app and cannot single Cahaya out by User-Agent. Verified live
   // 2026-11-13: official app UA -> 200 on bcdn.
-  var fileHeaders = { "Origin": webBase, "User-Agent": "com.community.oneroom/50020139 (Linux; U; Android 14; en_IN; SM-S918B; Build/UD1A.230803.041; Cronet/145.0.7582.0)" };
+  var fileHeaders = { "Origin": webBase, "User-Agent": "com.community.oneroom/50020142 (Linux; U; Android 14; en_IN; SM-S918B; Build/UD1A.230803.041; Cronet/145.0.7582.0)" };
   var allStreams = [];
+  // v1.50.0-diag: stage counters for the zero-stream diagnostic row.
+  var diag = { dubs: 0, appStreams: 0, noticeDropped: 0, detectors: 0, h5Streams: 0, h5NoticeDropped: 0, errors: [] };
   // v1.25.0: H5 detail once per title — returns the per-dub detailPaths
   // (subject.dubs[].detailPath) the H5 play calls need, plus the
   // seasons/resolutions list used as a quality fallback. No token.
@@ -649,6 +669,7 @@ async function getStreamLinks(subjectId, season, episode, mediaTitle, mediaType)
   }
   for (var i = 0; i < subjectIds.length; i++) {
     var item = subjectIds[i];
+    diag.dubs++;
     try {
       var params = "subjectId=" + item.id + "&se=" + season + "&ep=" + episode + "&streamSignType=1";
       if (detailPath) params += "&detailPath=" + encodeURIComponent(detailPath);
@@ -658,6 +679,7 @@ async function getStreamLinks(subjectId, season, episode, mediaTitle, mediaType)
       var playData = playRes.data && playRes.data.data;
       if (!playData) continue;
       var streamsList = collectStreams(playData);
+      diag.appStreams += streamsList.length;
       // v1.34.1: this dub's captions, fetched ONCE from the first
       // usable stream's id and attached to EVERY stream from the dub
       // — app-API, detectors fallback and H5 alike. (v1.34.0 only
@@ -711,7 +733,7 @@ async function getStreamLinks(subjectId, season, episode, mediaTitle, mediaType)
         // it deems the client old. Notice URLs live under
         // /other/YYYY/MM/DD/ on macdn — real streams never do.
         // Skipping them lets the resourceDetectors fallback below run.
-        if (/\/other\/\d{4}\/\d{2}\/\d{2}\//.test(rawUrl)) continue;
+        if (/\/other\/\d{4}\/\d{2}\/\d{2}\//.test(rawUrl)) { diag.noticeDropped++; continue; }
         var fmt = stream.format
           ? (["DASH", "HLS", "MP4", "MKV"].indexOf(String(stream.format).toUpperCase()) >= 0
             ? String(stream.format).toUpperCase() : formatType(rawUrl))
@@ -740,6 +762,7 @@ async function getStreamLinks(subjectId, season, episode, mediaTitle, mediaType)
           // (downloadUrl, signed, ~1.6 GB for a movie). resolutionList
           // is often empty — the old code only looked there and missed it.
           if (det.downloadUrl) {
+            diag.detectors++;
             var q = (det.resourceLink || "").match(/(\d{3,4})[pP]/);
             var dq = q ? q[1] + "p" : "Auto";
             allStreams.push({
@@ -755,6 +778,7 @@ async function getStreamLinks(subjectId, season, episode, mediaTitle, mediaType)
             if (!v.resourceLink) return;
             var se = v.se != null ? v.se : 0, ep = v.ep != null ? v.ep : 0;
             if ((season > 0 || episode > 0) && (se !== season || ep !== episode)) return;
+            diag.detectors++;
             allStreams.push({
               name: "MovieBox",
               title: mediaTitle + (season > 0 ? " S" + season + "E" + episode : "")
@@ -804,12 +828,13 @@ async function getStreamLinks(subjectId, season, episode, mediaTitle, mediaType)
             h5Play.streams.forEach(function (st) {
               var u = st.url || "";
               if (!u) return;
-              if (/\/other\/\d{4}\/\d{2}\/\d{2}\//.test(u)) return;
+              if (/\/other\/\d{4}\/\d{2}\/\d{2}\//.test(u)) { diag.h5NoticeDropped++; return; }
               var q = qualityNum(st.resolutions || st.resolution || st.quality) || dashQ
                 || h5QualityFor(h5Seasons, season, episode);
               var hq = q ? q + "p" : "Auto";
               var hdrs = { "Origin": H5_BASE, "Referer": h5Referer, "User-Agent": PLAYER_UA };
               if (st.signCookie) hdrs[st.signHeaderKey || "Cookie"] = st.signCookie;
+              diag.h5Streams++;
               allStreams.push({
                 name: "MovieBox",
                 title: mediaTitle + (season > 0 ? " S" + season + "E" + episode : "")
@@ -820,9 +845,11 @@ async function getStreamLinks(subjectId, season, episode, mediaTitle, mediaType)
           }
         }
       } catch (eH5) {
+        diag.errors.push("H5 " + item.id + ": " + eH5.message);
         console.log("[MovieBox H5] play failed for " + item.id + ": " + eH5.message);
       }
     } catch (e) {
+      diag.errors.push("dub " + item.id + ": " + (e && e.message ? e.message : e));
       console.log("[MovieBox Stream Fetch Error] ID: " + item.id + " " + e.message);
     }
   }
@@ -857,7 +884,18 @@ async function getStreamLinks(subjectId, season, episode, mediaTitle, mediaType)
         + ((s.subtitles && s.subtitles.length) || 0);
     }).join(", ");
     console.log("[MovieBox] return " + allStreams.length + " streams | " + _diag);
+    console.log("[MovieBox] diag " + JSON.stringify(diag));
   } catch (eD) { }
+  // v1.50.0-diag: finished with nothing -> show WHY instead of an empty
+  // column. The row appears only when the provider is DONE, which is
+  // how the picker distinguishes "finished empty" from "still running".
+  if (allStreams.length === 0) {
+    return diagRow("MovieBox: 0 streams — dubs:" + diag.dubs
+      + " app:" + diag.appStreams + " notices-dropped:" + diag.noticeDropped
+      + " detectors:" + diag.detectors + " h5:" + diag.h5Streams
+      + " h5-notices:" + diag.h5NoticeDropped
+      + (diag.errors.length ? " | errors: " + diag.errors.join("; ") : ""));
+  }
   return allStreams;
 }
 
