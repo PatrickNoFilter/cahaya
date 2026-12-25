@@ -81,6 +81,17 @@ public class JsScraperRunner {
      *  Indian, dual-audio, direct download links. Verified live
      *  2026-11-13 (The Mongoose: 3 streams, 1.8s). */
     public static final String PROVIDER_DESIFLIX = "desiflix";
+    /** v1.50.0: Nuvio multi-repo bridge — local provider
+     *  (res/raw/nuvio_provider.js). Runs the Nuvio plugin ecosystem beyond
+     *  All-in-One inside the same headless WebView: fetches each repo's
+     *  manifest.json at runtime (6h cache in localStorage), runs its
+     *  scrapers unmodified through the same fetch/cheerio bindings, and
+     *  dedupes by scraper id + stream URL. All-in-One is already covered
+     *  by ALL_NUVIO_PROVIDERS below, so the bridge seeds the other five
+     *  repos (Ivadz, Gowaru, mo7AmMeD64, Liet, saimuel — ~106 scrapers).
+     *  Fail-soft per scraper (25s cap) and per repo (45s total budget).
+     *  Users can add repos at runtime via localStorage["nuvio_repos"]. */
+    public static final String PROVIDER_NUVIO = "nuvio";
     /** v1.39.0: every Nuvio provider (65 = the 66 files in
      *  NuvioPlugin/All-in-One-Nuvio/providers, minus fibwatch and
      *  torrentio which Cahaya already has as a bundled scraper /
@@ -111,6 +122,10 @@ public class JsScraperRunner {
             "showbox", "topcartoons", "uhdmovies", "vegamovies",
             "videasy", "vidfast", "vidlink", "vidlove",
             "vidsrc", "vixsrc", "xpass", "zinkmovies",
+            // v1.50.0: multi-repo bridge (local res/raw provider) — adds
+            // the Nuvio repos outside All-in-One. Lands in the "More"
+            // column like the rest of the Nuvio batch.
+            "nuvio",
     };
     /** v1.39.0: true when a StreamItem source is one of the Nuvio
      *  providers — used by the picker to route everything that is
@@ -316,6 +331,8 @@ public class JsScraperRunner {
                         ? readRaw(R.raw.moviebox_provider)
                         : PROVIDER_MOVIEBOX_TV.equals(providerId)
                         ? readRaw(R.raw.moviebox_tv_provider)
+                        : PROVIDER_NUVIO.equals(providerId)
+                        ? readRaw(R.raw.nuvio_provider)
                         : httpGet(providerUrl);
                 main.post(new Runnable() {
                     @Override public void run() {
